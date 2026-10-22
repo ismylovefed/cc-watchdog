@@ -46,7 +46,18 @@ class MigrationTest {
         }
     }
 
+    @Test fun v3ToV4AddsUserEvents() {
+        helper.createDatabase(DB4, 3).close()
+        helper.runMigrationsAndValidate(DB4, 4, true, *WatchdogDatabase.MIGRATIONS).use { db ->
+            db.query("SELECT COUNT(*) FROM user_event").use { c ->
+                c.moveToFirst()
+                assertEquals(0, c.getInt(0))
+            }
+        }
+    }
+
     private companion object {
+        const val DB4 = "migration-test-4"
         const val DB3 = "migration-test-3"
         const val DB = "migration-test"
     }

@@ -3,6 +3,7 @@ package com.ccwatchdog.presentation.screens
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ccwatchdog.data.safeDb
 import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.data.CsvExport
 import com.ccwatchdog.data.PidStats
@@ -26,7 +27,7 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = (app as WatchdogApp).database.telemetry()
 
     val summaries: StateFlow<List<SessionSummary>> =
-        dao.observeSummaries().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        dao.observeSummaries().safeDb().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _detail = MutableStateFlow<SessionDetail?>(null)
     val detail: StateFlow<SessionDetail?> = _detail

@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ccwatchdog.WatchdogApp
@@ -40,14 +41,7 @@ fun HomeScreen(onOpenConnection: () -> Unit) {
                 AdapterPanel(onOpenConnection, Modifier.fillMaxWidth())
                 VehiclePanel(Modifier.fillMaxWidth())
             }
-            Panel(Modifier.fillMaxWidth()) {
-                Text("Последние события", style = MaterialTheme.typography.titleLarge)
-                EmptyState(
-                    Icons.Outlined.EventNote,
-                    "Событий пока нет",
-                    "Здесь появятся сеансы связи, найденные ошибки и отмеченные вами эпизоды.",
-                )
-            }
+            RecentEvents()
         }
     }
 }
@@ -92,5 +86,28 @@ internal fun InfoLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.4f))
         Text(value, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(0.6f))
+    }
+}
+
+@Composable
+private fun RecentEvents(vm: EventsViewModel = androidx.lifecycle.viewmodel.compose.viewModel()) {
+    val events by vm.events.collectAsStateWithLifecycle()
+    val fmt = remember { java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault()) }
+    Panel(Modifier.fillMaxWidth()) {
+        Text("Последние события", style = MaterialTheme.typography.titleLarge)
+        if (events.isEmpty()) {
+            EmptyState(
+                Icons.Outlined.EventNote,
+                "Событий пока нет",
+                "Здесь появятся отмеченные вами эпизоды: рывок DSG, звук, предупреждение (экран «DSG»).",
+            )
+        } else {
+            events.take(3).forEach { e ->
+                InfoLine(
+                    "${EventsViewModel.typeTitle(e.type)}, ${fmt.format(java.util.Date(e.timestamp))}",
+                    e.comment ?: e.moment?.let(EventsViewModel::momentText) ?: "без данных",
+                )
+            }
+        }
     }
 }
