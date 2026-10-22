@@ -282,6 +282,21 @@ class LiveDataEngine(
         emitted.forEach { _samples.tryEmit(it) }
     }
 
+    /**
+     * Значение из внешнего пассивного источника (шина CAN): попадает в приборы, историю и запись,
+     * как обычное измерение. Опрос OBD при этом не затрагивается.
+     */
+    fun external(key: ReadKey, value: Double, atMillis: Long, raw: String?) {
+        val r = Reading(key.pid, value, atMillis, ReadingStatus.OK, atMillis, raw, key.ecu)
+        _state.update { st ->
+            st.copy(
+                readings = st.readings + (key to r),
+                history = st.history + (key to (st.history[key].orEmpty() + ChartPoint(atMillis, value)).takeLast(HISTORY)),
+            )
+        }
+        _samples.tryEmit(r)
+    }
+
     private fun failed(prev: Reading?, pid: Int, ecu: String, status: ReadingStatus, now: Long, raw: String?) =
         Reading(pid, prev?.value, prev?.valueAtMillis, status, now, raw, ecu)
 

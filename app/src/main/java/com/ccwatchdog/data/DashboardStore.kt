@@ -1,6 +1,7 @@
 package com.ccwatchdog.data
 
 import android.content.SharedPreferences
+import com.ccwatchdog.obd.protocol.CanPids
 import com.ccwatchdog.obd.protocol.Discovery
 import com.ccwatchdog.obd.protocol.Pids
 import com.ccwatchdog.obd.protocol.PollTarget
@@ -61,6 +62,24 @@ class DashboardStore(private val prefs: SharedPreferences) {
         if (pages != _pages.value) save(pages)
     }
 
+    /** Экран «Шина CAN» с подтверждёнными сигналами — один раз (удалённый не возвращается). */
+    fun ensureCanPage() {
+        if (prefs.getBoolean(KEY_CAN_PAGE, false)) return
+        prefs.edit().putBoolean(KEY_CAN_PAGE, true).apply()
+        if (_pages.value.any { it.ecu == CanPids.CAN_ECU }) return
+        save(
+            _pages.value + DashPage(
+                UUID.randomUUID().toString(), "Шина CAN", CanPids.CAN_ECU,
+                listOf(
+                    GaugeConf(CanPids.CAN_ECU, CanPids.RPM, GaugeStyle.DIAL),
+                    GaugeConf(CanPids.CAN_ECU, CanPids.SPEED, GaugeStyle.DIAL),
+                    GaugeConf(CanPids.CAN_ECU, CanPids.SELECTOR, GaugeStyle.NUMBER),
+                    GaugeConf(CanPids.CAN_ECU, CanPids.BRAKE, GaugeStyle.NUMBER),
+                ),
+            ),
+        )
+    }
+
     private fun save(pages: List<DashPage>) {
         _pages.value = pages
         prefs.edit().putString(KEY_PAGES, toJson(pages)).apply()
@@ -71,6 +90,7 @@ class DashboardStore(private val prefs: SharedPreferences) {
     companion object {
         private const val KEY_PAGES = "pages"
         private const val KEY_KNOWN = "known_ecus"
+        private const val KEY_CAN_PAGE = "can_page_added"
 
         private val DEFAULT_STYLES = mapOf(
             0x0C to GaugeStyle.DIAL, 0x0D to GaugeStyle.DIAL, 0x05 to GaugeStyle.BAR,

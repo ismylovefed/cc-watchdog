@@ -68,6 +68,7 @@ import com.ccwatchdog.data.DashboardStore
 import com.ccwatchdog.data.GaugeConf
 import com.ccwatchdog.data.GaugeStyle
 import com.ccwatchdog.obd.Phase
+import com.ccwatchdog.obd.protocol.CanPids
 import com.ccwatchdog.obd.protocol.Discovery
 import com.ccwatchdog.obd.protocol.LiveDataEngine
 import com.ccwatchdog.obd.protocol.LiveState
@@ -205,7 +206,9 @@ private fun updateRate(live: LiveState, key: ReadKey): Double? {
 fun DashboardPageView(page: DashPage, live: LiveState, now: Long, onEdit: () -> Unit) {
     val d = live.discovery
     // До обнаружения показываем всё настроенное; после — только то, что блок поддерживает.
-    val gauges = page.gauges.filter { g -> g.pid in Pids.all && (!d.done || d.ecus.isEmpty() || g.pid in d.supported(g.ecu)) }
+    val gauges = page.gauges.filter { g ->
+        g.pid in Pids.all && (g.ecu == CanPids.CAN_ECU || !d.done || d.ecus.isEmpty() || g.pid in d.supported(g.ecu))
+    }
     if (gauges.isEmpty()) {
         Panel(Modifier.fillMaxWidth()) {
             EmptyState(Icons.Outlined.Speed, "На экране нет приборов", "Нажмите «Настроить» и выберите параметры и вид отображения.")
@@ -256,7 +259,7 @@ private fun PageEditSheet(
             OutlinedTextField(title, { title = it }, label = { Text("Название экрана") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
             Text("Блок", style = MaterialTheme.typography.titleLarge)
-            val ecus = d.ecus.keys.filter { it != "?" }.ifEmpty { listOfNotNull(page.ecu) }
+            val ecus = (d.ecus.keys.filter { it != "?" }.ifEmpty { listOfNotNull(page.ecu) } + CanPids.CAN_ECU).distinct()
             (ecus.map { it as String? } + listOf(null)).forEach { e ->
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { store.update(remap(page, e, d)) },
@@ -265,11 +268,19 @@ private fun PageEditSheet(
                     RadioButton(page.ecu == e, { store.update(remap(page, e, d)) }, colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (e == null) "Несколько блоков" else "Блок $e" + if (DashboardStore.titleFor(e, d.supported(e)) == "Двигатель") " — по признакам двигатель" else "",
+                            when {
+                                e == null -> "Несколько блоков"
+                                e == CanPids.CAN_ECU -> "Шина CAN (Robotell)"
+                                else -> "Блок $e" + if (DashboardStore.titleFor(e, d.supported(e)) == "Двигатель") " — по признакам двигатель" else ""
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                         )
                         Text(
-                            if (e == null) "Запрос всем блокам сразу — медленнее" else "Запрос напрямую этому блоку — быстрее",
+                            when {
+                                e == null -> "Запрос всем блокам сразу — медленнее"
+                                e == CanPids.CAN_ECU -> "Пассивно, без запросов; нужно «Слушать» в «Связь → Шина CAN»"
+                                else -> "Запрос напрямую этому блоку — быстрее"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -280,7 +291,9 @@ private fun PageEditSheet(
             Text("Приборы", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
             if (!d.done) Text("Список появится после подключения и опроса блоков.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val candidates = (if (page.ecu != null) listOf(page.ecu) else ecus)
-                .flatMap { e -> d.supported(e).filter { it in Pids.all }.sorted().map { ReadKey(e, it) } }
+                .flatMap { e ->
+                    (if (e == CanPids.CAN_ECU) CanPids.ALL else d.supported(e)).filter { it in Pids.all }.sorted().map { ReadKey(e, it) }
+                }
             candidates.forEachIndexed { i, k ->
                 if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 val conf = page.gauges.firstOrNull { it.ecu == k.ecu && it.pid == k.pid }
