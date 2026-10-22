@@ -20,7 +20,8 @@ data class ModuleScan(
     val checkedAtMillis: Long,
 )
 
-data class ScanReport(val results: List<ModuleScan>, val disconnected: Boolean)
+/** [rawCan] — итог самопроверки сырого режима адаптера (null — не проверялся). */
+data class ScanReport(val results: List<ModuleScan>, val disconnected: Boolean, val rawCan: Pair<Boolean, String>? = null)
 
 /**
  * Обход согласованного списка блоков: сначала UDS (22 F187/F189/F197, при разрешении 19 02),
@@ -34,16 +35,22 @@ class ModuleScanner(
 ) {
     suspend fun scan(modules: List<VagModule>, readDtc: Boolean, tp20: Boolean, onProgress: (VagModule, String) -> Unit = { _, _ -> }): ScanReport {
         val out = mutableListOf<ModuleScan>()
+        var raw: Pair<Boolean, String>? = null
+        if (tp20) {
+            onProgress(modules.first(), "самопроверка сырого режима")
+            raw = Tp20Client(proto, log).rawSelfTest()
+            log.info("самопроверка сырого режима: ${raw.second}")
+        }
         for (m in modules) {
             onProgress(m, "UDS")
             log.info("сканирование ${m.label}: UDS %03X→%03X".format(m.udsRequest, m.udsResponse))
             val r = scanUds(m, readDtc)
-            if (r == null) return ScanReport(out, disconnected = true)
+            if (r == null) return ScanReport(out, disconnected = true, rawCan = raw)
             if (r.protocol == null && tp20) {
                 onProgress(m, "TP2.0")
                 log.info("сканирование ${m.label}: TP2.0")
                 when (val t = Tp20Client(proto, log).identify(m)) {
-                    Tp20Result.Disconnected -> return ScanReport(out + r, disconnected = true)
+                    Tp20Result.Disconnected -> return ScanReport(out + r, disconnected = true, rawCan = raw)
                     is Tp20Result.Opened -> out += r.copy(
                         protocol = "TP2.0",
                         status = SupportStatus.SUPPORTED,
@@ -56,7 +63,7 @@ class ModuleScanner(
                 out += r
             }
         }
-        return ScanReport(out, disconnected = false)
+        return ScanReport(out, disconnected = false, rawCan = raw)
     }
 
     /** null — связь потеряна. */
