@@ -12,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -94,17 +93,6 @@ fun DsgScreen() {
                 "Кнопка сохранит время, скорость, обороты, передачу и ошибки — только реально полученные значения, с явной отметкой пропусков.",
             )
         }
-    }
-}
-
-@Composable
-fun TripsScreen() {
-    Panel(Modifier.fillMaxWidth()) {
-        EmptyState(
-            Icons.Outlined.Route,
-            "Записей нет",
-            "Запись сессий, история и экспорт CSV появятся на этапе 3.",
-        )
     }
 }
 

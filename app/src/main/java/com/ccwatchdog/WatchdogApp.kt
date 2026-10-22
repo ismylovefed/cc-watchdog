@@ -2,6 +2,9 @@ package com.ccwatchdog
 
 import android.app.Application
 import android.content.Context
+import com.ccwatchdog.data.Recorder
+import com.ccwatchdog.data.RecordingService
+import com.ccwatchdog.data.WatchdogDatabase
 import com.ccwatchdog.logging.CrashRecorder
 import com.ccwatchdog.logging.ExchangeLog
 import com.ccwatchdog.obd.AdapterSession
@@ -14,6 +17,9 @@ import com.ccwatchdog.obd.transport.TransportKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.io.File
 
 /** Простой контейнер зависимостей: сеанс связи живёт дольше Activity. */
@@ -27,7 +33,20 @@ class WatchdogApp : Application() {
         crashes.takeLast()?.let { exchangeLog.error("предыдущий сбой приложения:\n$it") }
         crashes.install()
         liveData.start()
+        appScope.launch {
+            runCatching { recorder.recoverInterrupted() }
+        }
+        appScope.launch {
+            // Foreground-сервис живёт ровно столько, сколько идёт запись.
+            recorder.state.map { it.active }.distinctUntilChanged().collect { active ->
+                if (active) RecordingService.start(this@WatchdogApp) else RecordingService.stop(this@WatchdogApp)
+            }
+        }
     }
+
+    val database by lazy { WatchdogDatabase.create(this) }
+
+    val recorder by lazy { Recorder(appScope, database.telemetry(), liveData, session) }
 
     val session by lazy {
         AdapterSession(
