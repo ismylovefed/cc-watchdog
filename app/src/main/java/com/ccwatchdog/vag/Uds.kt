@@ -45,7 +45,8 @@ class UdsClient(private val proto: AdapterProtocol) {
     /** Настройка адаптера на блок. false — адаптер не принял команду (лог в журнале обмена). */
     suspend fun open(m: VagModule): Boolean {
         val req = "%03X".format(m.udsRequest)
-        for (cmd in listOf("ATCAF1", "ATH1", "ATSH$req", "ATCRA%03X".format(m.udsResponse), "ATFCSH$req", "ATFCSD300000", "ATFCSM1")) {
+        // ATAT0 + ATSTFF — ждать ответ до ~1 с, не полагаясь на адаптивный тайм-аут после быстрых OBD-ответов.
+        for (cmd in listOf("ATCAF1", "ATH1", "ATAT0", "ATSTFF", "ATSH$req", "ATCRA%03X".format(m.udsResponse), "ATFCSH$req", "ATFCSD300000", "ATFCSM1")) {
             if (proto.send(cmd, 2000, 1) !is AdapterResponse.Lines) return false
         }
         return true
@@ -54,6 +55,8 @@ class UdsClient(private val proto: AdapterProtocol) {
     /** Возврат адаптера к обычному режиму: автоприём, стандартное управление потоком. */
     suspend fun close() {
         proto.send("ATFCSM0", 2000, 1)
+        proto.send("ATAT1", 2000, 1)
+        proto.send("ATST32", 2000, 1)
         proto.send("ATAR", 2000, 1)
     }
 
