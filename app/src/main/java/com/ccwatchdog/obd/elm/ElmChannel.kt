@@ -19,6 +19,11 @@ class ElmChannel(
     private val transport: ObdTransport,
     private val log: ExchangeLog,
 ) {
+    companion object {
+        /** Сколько ждать завершения ответа адаптера после нашего тайм-аута. */
+        const val RESYNC_MS = 3_000L
+    }
+
     private val mutex = Mutex()
     private var inbox: Channel<ByteArray>? = null
     private var reader: Job? = null
@@ -88,6 +93,7 @@ class ElmChannel(
         return when (completed) {
             null -> {
                 log.error("$command: тайм-аут ${timeoutMs} мс, получено: «${ExchangeLog.visible(raw)}»")
+                resync(ch, buf)
                 AdapterResponse.Timeout(raw)
             }
             false -> disconnected(command, raw)
@@ -96,6 +102,25 @@ class ElmChannel(
                 ElmResponseParser.parse(raw, command)
             }
         }
+    }
+
+    /**
+     * После тайм-аута адаптер может ещё отвечать (его собственное ожидание дольше нашего).
+     * Дожидаемся prompt '>' и отбрасываем остаток, иначе поздний ответ достанется следующей команде.
+     */
+    private suspend fun resync(ch: Channel<ByteArray>, buf: StringBuilder) {
+        if (buf.indexOf(">") >= 0) return
+        val late = StringBuilder()
+        val done = withTimeoutOrNull(RESYNC_MS) {
+            while (late.indexOf(">") < 0) {
+                val r = ch.receiveCatching()
+                if (r.isClosed) return@withTimeoutOrNull false
+                late.append(String(r.getOrThrow(), Charsets.US_ASCII))
+            }
+            true
+        }
+        if (late.isNotEmpty()) log.info("поздний ответ после тайм-аута отброшен: «${ExchangeLog.visible(late.toString())}»")
+        if (done != true) log.error("адаптер не вернул prompt за ${RESYNC_MS} мс после тайм-аута")
     }
 
     private fun disconnected(command: String, raw: String): AdapterResponse {

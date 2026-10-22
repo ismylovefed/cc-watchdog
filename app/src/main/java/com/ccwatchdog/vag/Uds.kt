@@ -70,7 +70,8 @@ class UdsClient(private val proto: AdapterProtocol) {
     }
 
     private suspend fun request(cmd: String, positive: Int): UdsResult {
-        val r = proto.send(cmd, 1500, 0)
+        // Больше ожидания адаптера (ATSTFF ≈ 1 с), иначе поздний ответ съедет на следующую команду.
+        val r = proto.send(cmd, 3000, 0)
         return when (r) {
             is AdapterResponse.Lines -> interpret(r.lines, positive) ?: UdsResult.NoAnswer("ответ не разобран")
             AdapterResponse.NoData -> UdsResult.NoAnswer("нет ответа")
