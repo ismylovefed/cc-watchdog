@@ -204,7 +204,7 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
                 when (d) {
                     Destination.Home -> HomeScreen(onOpenConnection = { navigate(Destination.Connection) })
                     Destination.Gauges -> GaugesScreen(onOpenConnection = { navigate(Destination.Connection) })
-                    Destination.Diagnostics -> DiagnosticsScreen()
+                    Destination.Diagnostics -> DiagnosticsScreen(onOpenConnection = { navigate(Destination.Connection) })
                     Destination.Coding -> CodingScreen()
                     Destination.Dsg -> DsgScreen()
                     Destination.Trips -> HistoryScreen()
