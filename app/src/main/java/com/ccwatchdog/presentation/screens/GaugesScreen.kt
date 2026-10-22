@@ -88,10 +88,11 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedButton(onClick = { sheet = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                OutlinedButton(onClick = { sheet = true }, modifier = Modifier.heightIn(min = 56.dp)) {
                     Icon(Icons.Outlined.Tune, contentDescription = null)
                     Text("Параметры", modifier = Modifier.padding(start = 8.dp))
                 }
+                RecordButton(Modifier.padding(start = 12.dp))
             }
         }
         if (session.phase != Phase.READY && session.phase != Phase.INITIALIZING) {

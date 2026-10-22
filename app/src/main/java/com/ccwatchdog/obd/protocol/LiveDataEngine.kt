@@ -7,7 +7,10 @@ import com.ccwatchdog.obd.elm.AdapterProtocol
 import com.ccwatchdog.obd.elm.AdapterResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -79,6 +82,10 @@ class LiveDataEngine(
 ) {
     private val _state = MutableStateFlow(LiveState())
     val state: StateFlow<LiveState> = _state
+
+    /** Каждый результат опроса (в т.ч. неуспешный) — для записи сессии. */
+    private val _samples = MutableSharedFlow<Reading>(extraBufferCapacity = 1024)
+    val samples: SharedFlow<Reading> = _samples.asSharedFlow()
 
     private val _selected = MutableStateFlow(initialSelection)
     val selected: StateFlow<Set<Int>> = _selected
@@ -168,6 +175,7 @@ class LiveDataEngine(
     private fun record(pid: Int, r: AdapterResponse, primary: String?) {
         val now = clock()
         val def = Pids.all.getValue(pid)
+        var emitted: Reading? = null
         _state.update { st ->
             val prev = st.readings[pid]
             val next = when (r) {
@@ -183,8 +191,10 @@ class LiveDataEngine(
                 is AdapterResponse.Error -> failed(prev, pid, ReadingStatus.ERROR, now, r.raw)
                 is AdapterResponse.Disconnected -> failed(prev, pid, ReadingStatus.ERROR, now, null)
             }
+            emitted = next
             st.copy(readings = st.readings + (pid to next))
         }
+        emitted?.let { _samples.tryEmit(it) }
     }
 
     private fun failed(prev: Reading?, pid: Int, status: ReadingStatus, now: Long, raw: String?) =

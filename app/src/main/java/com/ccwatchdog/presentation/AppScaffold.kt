@@ -63,7 +63,7 @@ import com.ccwatchdog.presentation.screens.DsgScreen
 import com.ccwatchdog.presentation.screens.GaugesScreen
 import com.ccwatchdog.presentation.screens.HomeScreen
 import com.ccwatchdog.presentation.screens.SettingsScreen
-import com.ccwatchdog.presentation.screens.TripsScreen
+import com.ccwatchdog.presentation.screens.HistoryScreen
 
 enum class Destination(val title: String, val icon: ImageVector, val onPhoneBar: Boolean) {
     Home("Главная", Icons.Outlined.Home, true),
@@ -207,7 +207,7 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
                     Destination.Diagnostics -> DiagnosticsScreen()
                     Destination.Coding -> CodingScreen()
                     Destination.Dsg -> DsgScreen()
-                    Destination.Trips -> TripsScreen()
+                    Destination.Trips -> HistoryScreen()
                     Destination.Connection -> ConnectionScreen()
                     Destination.Settings -> SettingsScreen()
                 }
