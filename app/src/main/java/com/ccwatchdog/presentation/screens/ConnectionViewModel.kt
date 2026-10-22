@@ -5,39 +5,96 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.ccwatchdog.BuildConfig
 import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.logging.ExchangeLog
 import com.ccwatchdog.obd.SessionState
 import com.ccwatchdog.obd.transport.AdapterDevice
+import com.ccwatchdog.obd.transport.BleScanner
 import com.ccwatchdog.obd.transport.BondedDevices
+import com.ccwatchdog.obd.transport.TransportKind
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Строка списка устройств: устройство + уровень сигнала (только для найденных BLE). */
+data class DeviceItem(val device: AdapterDevice, val rssi: Int? = null, val remembered: Boolean = false)
 
 class ConnectionViewModel(app: Application) : AndroidViewModel(app) {
     private val wa = app as WatchdogApp
     private val prefs = app.getSharedPreferences("connection", Context.MODE_PRIVATE)
+    private val scanner = BleScanner(app)
 
     val session: StateFlow<SessionState> = wa.session.state
     val log = wa.exchangeLog.entries
 
-    private val _devices = MutableStateFlow<List<AdapterDevice>>(emptyList())
-    val devices: StateFlow<List<AdapterDevice>> = _devices
+    private val bonded = MutableStateFlow<List<AdapterDevice>>(emptyList())
+    private val bleHits = MutableStateFlow<Map<String, DeviceItem>>(emptyMap())
+    private val remembered = MutableStateFlow(loadRemembered())
 
-    private val _selected = MutableStateFlow(prefs.getString(KEY_ADDRESS, null))
+    private val _selected = MutableStateFlow(remembered.value?.address)
     val selected: StateFlow<String?> = _selected
 
+    private val _scanning = MutableStateFlow(false)
+    val scanning: StateFlow<Boolean> = _scanning
+    private val _scanError = MutableStateFlow<String?>(null)
+    val scanError: StateFlow<String?> = _scanError
+    private var scanJob: Job? = null
+
+    /** Запомненный адаптер + сопряжённые (Classic) + найденные BLE, без повторов. */
+    val devices: StateFlow<List<DeviceItem>> = combine(bonded, bleHits, remembered) { b, hits, rem ->
+        val out = LinkedHashMap<String, DeviceItem>()
+        rem?.let { out[it.address] = DeviceItem(it, remembered = true) }
+        b.forEach { d -> out[d.address] = out[d.address]?.copy(device = d) ?: DeviceItem(d) }
+        hits.values.forEach { h -> out[h.device.address] = out[h.device.address]?.copy(rssi = h.rssi) ?: h }
+        out.values.toList()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     fun refreshDevices() {
-        _devices.value = BondedDevices.list(getApplication())
+        bonded.value = BondedDevices.list(getApplication())
     }
 
-    fun select(address: String) {
-        _selected.value = address
-        prefs.edit().putString(KEY_ADDRESS, address).apply()
+    fun scanBle() {
+        if (_scanning.value) return
+        _scanError.value = null
+        bleHits.value = emptyMap()
+        scanJob = viewModelScope.launch {
+            _scanning.value = true
+            wa.exchangeLog.info("BLE-поиск: старт (10 с)")
+            withTimeoutOrNull(SCAN_MS) {
+                scanner.scan()
+                    .catch { _scanError.value = it.message; wa.exchangeLog.error("BLE-поиск: ${it.message}") }
+                    .collect { hit ->
+                        bleHits.update { it + (hit.device.address to DeviceItem(hit.device, hit.rssi)) }
+                    }
+            }
+            wa.exchangeLog.info("BLE-поиск: найдено ${bleHits.value.size}")
+            _scanning.value = false
+        }
+    }
+
+    fun stopScan() {
+        scanJob?.cancel()
+        _scanning.value = false
+    }
+
+    fun select(item: DeviceItem) {
+        _selected.value = item.device.address
+        remember(item.device)
     }
 
     fun connect() {
-        val device = _devices.value.firstOrNull { it.address == _selected.value } ?: return
+        stopScan()
+        val device = devices.value.firstOrNull { it.device.address == _selected.value }?.device ?: return
+        remember(device)
         wa.session.connect(device)
     }
 
@@ -60,7 +117,29 @@ class ConnectionViewModel(app: Application) : AndroidViewModel(app) {
         } ?: error("нет потока")
     }.isSuccess
 
+    private fun remember(d: AdapterDevice) {
+        remembered.value = d
+        prefs.edit()
+            .putString(KEY_ADDRESS, d.address)
+            .putString(KEY_NAME, d.name)
+            .putString(KEY_KIND, d.kind.name)
+            .apply()
+    }
+
+    private fun loadRemembered(): AdapterDevice? {
+        val address = prefs.getString(KEY_ADDRESS, null) ?: return null
+        val kind = runCatching { TransportKind.valueOf(prefs.getString(KEY_KIND, null) ?: "") }.getOrDefault(TransportKind.UNKNOWN)
+        return AdapterDevice(prefs.getString(KEY_NAME, null), address, kind)
+    }
+
+    override fun onCleared() {
+        scanJob?.cancel()
+    }
+
     private companion object {
         const val KEY_ADDRESS = "last_adapter_address"
+        const val KEY_NAME = "last_adapter_name"
+        const val KEY_KIND = "last_adapter_kind"
+        const val SCAN_MS = 10_000L
     }
 }

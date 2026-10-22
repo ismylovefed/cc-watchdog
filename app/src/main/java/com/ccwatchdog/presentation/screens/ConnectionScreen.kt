@@ -63,6 +63,7 @@ import com.ccwatchdog.obd.Phase
 import com.ccwatchdog.obd.SessionState
 import com.ccwatchdog.obd.transport.AdapterDevice
 import com.ccwatchdog.obd.transport.BluetoothPermissions
+import com.ccwatchdog.obd.transport.BondedDevices
 import com.ccwatchdog.obd.transport.TransportKind
 import com.ccwatchdog.presentation.components.EmptyState
 import com.ccwatchdog.presentation.components.Panel
@@ -99,6 +100,8 @@ fun ConnectionScreen(vm: ConnectionViewModel = viewModel()) {
     val devices by vm.devices.collectAsStateWithLifecycle()
     val selected by vm.selected.collectAsStateWithLifecycle()
     val log by vm.log.collectAsStateWithLifecycle()
+    val scanning by vm.scanning.collectAsStateWithLifecycle()
+    val scanError by vm.scanError.collectAsStateWithLifecycle()
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
@@ -115,6 +118,9 @@ fun ConnectionScreen(vm: ConnectionViewModel = viewModel()) {
             session = session,
             devices = devices,
             selected = selected,
+            scanning = scanning,
+            scanError = scanError,
+            onScan = { if (scanning) vm.stopScan() else vm.scanBle() },
             onSelect = vm::select,
             onConnect = vm::connect,
             onDisconnect = vm::disconnect,
@@ -123,7 +129,7 @@ fun ConnectionScreen(vm: ConnectionViewModel = viewModel()) {
             modifier = m,
         )
     }
-    val checklist: @Composable (Modifier) -> Unit = { m -> Checklist(snap, session, devices.firstOrNull { it.address == selected }, m) }
+    val checklist: @Composable (Modifier) -> Unit = { m -> Checklist(snap, session, devices.firstOrNull { it.device.address == selected }?.device, m) }
     val logPanel: @Composable (Modifier) -> Unit = { m ->
         LogPanel(
             entries = log,
@@ -163,9 +169,12 @@ fun ConnectionScreen(vm: ConnectionViewModel = viewModel()) {
 private fun AdapterPanel(
     snap: BtSnapshot,
     session: SessionState,
-    devices: List<AdapterDevice>,
+    devices: List<DeviceItem>,
     selected: String?,
-    onSelect: (String) -> Unit,
+    scanning: Boolean,
+    scanError: String?,
+    onScan: () -> Unit,
+    onSelect: (DeviceItem) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onGrant: () -> Unit,
@@ -176,34 +185,47 @@ private fun AdapterPanel(
         Text("Адаптер", style = MaterialTheme.typography.titleLarge)
         when {
             !snap.permissionsGranted -> {
-                Hint("Чтобы увидеть сопряжённые устройства, выдайте разрешения Bluetooth.")
+                Hint("Чтобы найти адаптер, выдайте разрешения Bluetooth.")
                 Button(onClick = onGrant, modifier = Modifier.heightIn(min = 56.dp)) { Text("Выдать разрешения") }
             }
             !snap.enabled -> {
                 Hint("Bluetooth выключен.")
                 OutlinedButton(onClick = onBtSettings, modifier = Modifier.heightIn(min = 56.dp)) { Text("Настройки Bluetooth") }
             }
-            devices.isEmpty() -> {
-                EmptyState(
-                    Icons.Outlined.BluetoothSearching,
-                    "Нет сопряжённых устройств",
-                    "Выполните сопряжение VIECAR в системных настройках Bluetooth и вернитесь сюда.",
-                )
-                OutlinedButton(onClick = onBtSettings, modifier = Modifier.heightIn(min = 56.dp)) { Text("Настройки Bluetooth") }
-            }
             else -> {
                 val busy = session.phase == Phase.CONNECTING || session.phase == Phase.INITIALIZING
-                Column {
-                    devices.forEachIndexed { i, d ->
-                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        DeviceRow(d, d.address == selected, enabled = !busy && !session.isLinkUp) { onSelect(d.address) }
+                val active = busy || session.isLinkUp
+                val sorted = devices
+                    .sortedWith(
+                        compareByDescending<DeviceItem> { it.remembered }
+                            .thenByDescending { BondedDevices.looksLikeObd(it.device.name) }
+                            .thenByDescending { it.device.name != null }
+                            .thenByDescending { it.rssi ?: Int.MIN_VALUE },
+                    )
+                    .take(MAX_ROWS)
+                if (sorted.isEmpty()) {
+                    EmptyState(
+                        Icons.Outlined.BluetoothSearching,
+                        "Адаптер не найден",
+                        "VIECAR работает по BLE и не появляется в системном списке сопряжённых. Нажмите «Найти BLE-адаптер».",
+                    )
+                } else {
+                    Column {
+                        sorted.forEachIndexed { i, d ->
+                            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            DeviceRow(d, d.device.address == selected, enabled = !active) { onSelect(d) }
+                        }
                     }
                 }
+                if (scanError != null) Text(scanError, style = MaterialTheme.typography.bodyMedium, color = LocalStatusColors.current.error)
+                if (scanning) Hint("Поиск BLE… Android 11 и ниже: должна быть включена геолокация.")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val active = busy || session.isLinkUp
                     if (!active) {
-                        Button(onClick = onConnect, enabled = selected != null, modifier = Modifier.heightIn(min = 56.dp)) {
+                        Button(onClick = onConnect, enabled = selected != null && devices.any { it.device.address == selected }, modifier = Modifier.heightIn(min = 56.dp)) {
                             Text(if (session.phase == Phase.FAILED) "Подключить снова" else "Подключить")
+                        }
+                        OutlinedButton(onClick = onScan, modifier = Modifier.heightIn(min = 56.dp)) {
+                            Text(if (scanning) "Остановить поиск" else "Найти BLE-адаптер")
                         }
                     } else {
                         Button(onClick = onDisconnect, modifier = Modifier.heightIn(min = 56.dp)) { Text("Отключить") }
@@ -217,8 +239,11 @@ private fun AdapterPanel(
     }
 }
 
+private const val MAX_ROWS = 15
+
 @Composable
-private fun DeviceRow(d: AdapterDevice, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun DeviceRow(item: DeviceItem, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val d = item.device
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = enabled, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
@@ -232,7 +257,12 @@ private fun DeviceRow(d: AdapterDevice, selected: Boolean, enabled: Boolean, onC
         )
         Column(Modifier.weight(1f)) {
             Text(d.name ?: "Без имени", style = MaterialTheme.typography.bodyLarge)
-            Text(ExchangeLog.maskAddress(d.address), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val extra = listOfNotNull(
+                ExchangeLog.maskAddress(d.address),
+                item.rssi?.let { "$it дБм" },
+                if (item.remembered) "запомнен" else null,
+            ).joinToString(" · ")
+            Text(extra, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         StatusChip(kindLabel(d.kind), LocalStatusColors.current.unverified)
     }

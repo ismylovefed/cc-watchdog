@@ -114,11 +114,31 @@ class AdapterSessionTest {
         assertEquals(Phase.READY, s.state.value.phase)
     }
 
-    @Test fun bleOnlyDeviceIsRefusedHonestly() = runTest {
+    @Test fun bleDeviceGoesThroughFactory() = runTest {
         val s = session { FakeTransport(responder = ::healthyElm) }
         s.connect(device.copy(kind = TransportKind.BLE)); advanceUntilIdle()
-        assertEquals(Phase.FAILED, s.state.value.phase)
-        assertTrue(created.isEmpty())
+        assertEquals(Phase.READY, s.state.value.phase)
+        assertEquals(1, created.size)
+    }
+
+    /** Реальные ответы VIECAR из журнала ELM327 Identifier (2026-10-22). */
+    @Test fun viecarRecordedAnswers() = runTest {
+        val s = session {
+            FakeTransport { cmd ->
+                when (cmd) {
+                    "ATZ" -> reply("ATZ\rÿ\r\rELM327 v1.5\r\r>")
+                    "AT@1" -> reply("AT@1\rOBDII to RS232 Interpreter\r\r>")
+                    "ATRV" -> reply("14.4V\r\r>")
+                    "ATDP" -> reply("ISO 15765-4 (CAN 11/500)\r\r>")
+                    "ATDPN" -> reply("6\r\r>")
+                    else -> healthyElm(cmd)
+                }
+            }
+        }
+        s.connect(device.copy(name = "Viecar", kind = TransportKind.BLE)); advanceUntilIdle()
+        assertEquals(Phase.READY, s.state.value.phase)
+        assertEquals("ELM327 v1.5", s.state.value.adapterId)
+        assertEquals("ISO 15765-4 (CAN 11/500) (6)", s.state.value.protocol)
     }
 
     @Test fun disconnectReturnsToIdle() = runTest {

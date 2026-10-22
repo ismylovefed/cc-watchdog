@@ -15,7 +15,8 @@ object ElmResponseParser {
 
     fun parse(raw: String, command: String): AdapterResponse {
         // Управляющие символы (кроме \r и \n) — мусор линии, не данные.
-        val body = raw.substringBefore('>').filter { it == '\r' || it == '\n' || it >= ' ' }
+        // Пример с VIECAR: ответ на ATZ начинается с байта 0xFF — не-ASCII тоже отбрасываем.
+        val body = raw.substringBefore('>').filter { it == '\r' || it == '\n' || it in ' '..'~' }
         val lines = body.split('\r', '\n')
             .map { it.trim() }
             .filter { it.isNotEmpty() }

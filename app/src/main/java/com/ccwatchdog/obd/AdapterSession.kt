@@ -8,7 +8,6 @@ import com.ccwatchdog.obd.elm.ElmChannel
 import com.ccwatchdog.obd.elm.InitStep
 import com.ccwatchdog.obd.transport.AdapterDevice
 import com.ccwatchdog.obd.transport.ObdTransport
-import com.ccwatchdog.obd.transport.TransportKind
 import com.ccwatchdog.obd.transport.TransportState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -86,12 +85,6 @@ class AdapterSession(
     private suspend fun run(device: AdapterDevice) = coroutineScope {
         _state.value = SessionState(phase = Phase.CONNECTING, device = device, socket = Check.RUNNING)
         log.info("подключение к «${device.name ?: "без имени"}» ${ExchangeLog.maskAddress(device.address)}, тип ${device.kind}")
-
-        if (device.kind == TransportKind.BLE) {
-            fail("устройство только BLE — транспорт BLE ещё не реализован")
-            _state.update { it.copy(socket = Check.FAIL) }
-            return@coroutineScope
-        }
 
         val t = transportFactory(device)
         transport = t

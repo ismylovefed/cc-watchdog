@@ -3,7 +3,9 @@ package com.ccwatchdog
 import android.app.Application
 import com.ccwatchdog.logging.ExchangeLog
 import com.ccwatchdog.obd.AdapterSession
+import com.ccwatchdog.obd.transport.BleGattTransport
 import com.ccwatchdog.obd.transport.BluetoothSppTransport
+import com.ccwatchdog.obd.transport.TransportKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,7 +17,11 @@ class WatchdogApp : Application() {
     val session by lazy {
         AdapterSession(
             scope = appScope,
-            transportFactory = { BluetoothSppTransport(this) { exchangeLog.info(it) } },
+            // BLE-only (как VIECAR) — GATT; Classic/Dual/неизвестный — SPP.
+            transportFactory = { d ->
+                if (d.kind == TransportKind.BLE) BleGattTransport(this) { exchangeLog.info(it) }
+                else BluetoothSppTransport(this) { exchangeLog.info(it) }
+            },
             log = exchangeLog,
         )
     }

@@ -40,6 +40,9 @@ class ElmResponseParserTest {
         }
     }
 
+    @Test fun nonAsciiGarbageIsDropped() =
+        assertEquals(listOf("ELM327 v1.5"), lines(ElmResponseParser.parse("ATZ\rÿ\r\rELM327 v1.5\r\r>", "ATZ")))
+
     @Test fun emptyResponseIsError() =
         assertTrue(ElmResponseParser.parse("\r\r>", "ATZ") is AdapterResponse.Error)
 
