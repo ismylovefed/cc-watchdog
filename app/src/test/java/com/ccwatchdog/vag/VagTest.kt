@@ -86,6 +86,11 @@ class VagTest {
         assertNull(Tp20Client.parseSetup(intArrayOf(0x00, 0xD8, 0x00, 0x03, 0x40, 0x07, 0x01)))
     }
 
+    @Test fun monitorSummary() {
+        assertEquals("кадров нет", Tp20Client.summary(emptyList()))
+        assertEquals("3 кадров, ID: 201×2 7E8×1", Tp20Client.summary(listOf("201 00 D0 00 03 40 07 01", "201 A1", "7E8 02 41 00")))
+    }
+
     @Test fun scanFindsUdsAndTp20AndMarksSilentAsUnverified() = runTest {
         val car = FakeCar()
         val modules = VagModules.ALL.filter { it.address in setOf(0x01, 0x02, 0x17, 0x08) }
