@@ -49,6 +49,10 @@ data class CanBusState(
     val capturing: Boolean = false,
     val captureFrames: Int = 0,
     val lastCapture: File? = null,
+    /** Сколько байт пришло из порта вообще — чтобы отличить «адаптер молчит» от «формат не тот». */
+    val bytesIn: Long = 0,
+    /** Последние полученные байты в hex. */
+    val rawPreview: String? = null,
 )
 
 /**
@@ -67,7 +71,10 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
     private var reader: Job? = null
     private val stats = LinkedHashMap<String, IdStats>()
     private var capture: MutableList<CanFrame>? = null
+    private var captureRaw: java.io.ByteArrayOutputStream? = null
     private var captureUntil = 0L
+    private var bytesIn = 0L
+    private val recent = ArrayDeque<Int>()
 
     fun devices(): List<UsbDeviceInfo> {
         val known = UsbSerialProber.getDefaultProber().findAllDrivers(usb).map { it.device.deviceName }.toSet()
@@ -109,6 +116,8 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
         }
         port = p
         stats.clear()
+        bytesIn = 0
+        recent.clear()
         _state.value = CanBusState(open = true, device = "%04X:%04X %s".format(d.vendorId, d.productId, d.productName ?: ""))
         log.info("шина CAN: открыт ${_state.value.device} (только приём)")
         val decoder = RobotellDecoder()
@@ -123,7 +132,16 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
                     fail("чтение прервано: ${e.message}")
                     break
                 }
-                if (n <= 0) continue
+                if (n <= 0) {
+                    // Без данных тоже обновляем экран и завершаем запись по времени.
+                    val now = System.currentTimeMillis()
+                    if (now - lastPublish > 300) {
+                        lastPublish = now
+                        publish(total, decoder.badChecksum, now)
+                    }
+                    continue
+                }
+                rawIn(buf, n)
                 val frames = decoder.feed(buf, n)
                 total += frames.size
                 frames.forEach { account(it) }
@@ -150,8 +168,24 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
     fun startCapture(seconds: Int) {
         if (!_state.value.open || capture != null) return
         capture = mutableListOf()
+        captureRaw = java.io.ByteArrayOutputStream()
         captureUntil = System.currentTimeMillis() + seconds * 1000L
         _state.update { it.copy(capturing = true, captureFrames = 0) }
+        // Завершение по таймеру — даже если с шины не пришло ни одного кадра.
+        scope.launch {
+            kotlinx.coroutines.delay(seconds * 1000L + 200)
+            finishCapture()
+        }
+    }
+
+    @Synchronized
+    private fun rawIn(buf: ByteArray, n: Int) {
+        bytesIn += n
+        for (i in 0 until n) {
+            recent.addLast(buf[i].toInt() and 0xFF)
+            if (recent.size > 48) recent.removeFirst()
+        }
+        captureRaw?.let { if (it.size() < 512 * 1024) it.write(buf, 0, n) }
     }
 
     @Synchronized
@@ -174,7 +208,12 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
     @Synchronized
     private fun publish(total: Long, bad: Int, now: Long) {
         val list = stats.values.sortedBy { it.id }
-        _state.update { it.copy(frames = total, badChecksum = bad, ids = list, captureFrames = capture?.size ?: it.captureFrames) }
+        _state.update {
+            it.copy(
+                frames = total, badChecksum = bad, ids = list, captureFrames = capture?.size ?: it.captureFrames,
+                bytesIn = bytesIn, rawPreview = recent.joinToString(" ") { b -> "%02X".format(b) }.ifEmpty { null },
+            )
+        }
         if (capture != null && now >= captureUntil) finishCapture()
     }
 
@@ -182,14 +221,21 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
     private fun finishCapture() {
         val c = capture ?: return
         capture = null
+        val raw = captureRaw?.toByteArray()
+        captureRaw = null
         val dir = File(context.filesDir, "can").apply { mkdirs() }
         val f = File(dir, "can-dump-%d.csv".format(System.currentTimeMillis()))
         val t0 = c.firstOrNull()?.atMillis ?: 0L
         f.writeText(buildString {
             appendLine("t_ms,id,ext,dlc,data")
             c.forEach { appendLine("${it.atMillis - t0},${it.idHex},${if (it.extended) 1 else 0},${it.data.size},${it.dataHex}") }
+            // Сырые байты порта — для разбора, если формат адаптера не совпал с ожидаемым.
+            if (raw != null) {
+                appendLine("# raw_bytes=${raw.size}")
+                raw.toList().chunked(32).forEach { line -> appendLine("# " + line.joinToString(" ") { b -> "%02X".format(b.toInt() and 0xFF) }) }
+            }
         })
-        log.info("шина CAN: записано кадров ${c.size} → ${f.name}")
+        log.info("шина CAN: записано кадров ${c.size}, байт ${raw?.size ?: 0} → ${f.name}")
         _state.update { it.copy(capturing = false, captureFrames = c.size, lastCapture = f) }
     }
 

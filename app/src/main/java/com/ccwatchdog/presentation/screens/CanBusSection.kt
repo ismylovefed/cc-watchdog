@@ -95,7 +95,15 @@ fun CanBusSection() {
             }
             st.error?.let { Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium) }
             if (st.open) {
-                Text("${st.device} · кадров: ${st.frames} · ID: ${st.ids.size}" + if (st.badChecksum > 0) " · битых: ${st.badChecksum}" else "", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "${st.device} · байт получено: ${st.bytesIn} · кадров: ${st.frames} · ID: ${st.ids.size}" + if (st.badChecksum > 0) " · битых: ${st.badChecksum}" else "",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                when {
+                    st.bytesIn == 0L -> Text("Из адаптера пока не пришло ни одного байта.", color = c.unverified, style = MaterialTheme.typography.bodyMedium)
+                    st.frames == 0L -> Text("Байты идут, но кадры Robotell не распознаны — формат другой. Запишите дамп: в нём будут сырые байты.", color = c.unverified, style = MaterialTheme.typography.bodyMedium)
+                }
+                st.rawPreview?.let { Text(it, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = { bus.startCapture(30) }, enabled = !st.capturing, modifier = Modifier.heightIn(min = 56.dp)) {
                         Text(if (st.capturing) "Запись… ${st.captureFrames}" else "Записать 30 с")
