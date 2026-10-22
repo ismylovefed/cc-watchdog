@@ -75,6 +75,17 @@ class ElmChannelTest {
         assertEquals(listOf("ELM327 v1.5"), (ch.execute("ATI", 500) as AdapterResponse.Lines).lines)
     }
 
+    /** Ответ пришёл после нашего тайм-аута (адаптер ждал дольше) — не должен достаться следующей команде. */
+    @Test fun lateAnswerAfterTimeoutIsResynced() = runTest {
+        val (t, ch) = open { cmd -> if (cmd == "22F187") FakeReply.Silent else reply("OK\r>") }
+        launch {
+            kotlinx.coroutines.delay(1_500)
+            t.push("NO DATA\r\r>")
+        }
+        assertTrue(ch.execute("22F187", 1_000) is AdapterResponse.Timeout)
+        assertEquals(listOf("OK"), (ch.execute("ATFCSM0", 1_000) as AdapterResponse.Lines).lines)
+    }
+
     @Test fun concurrentCommandsAreSerialized() = runTest {
         val (t, ch) = open { cmd -> reply("R-$cmd\r", ">") }
         val a = async { ch.execute("A", 1000) }

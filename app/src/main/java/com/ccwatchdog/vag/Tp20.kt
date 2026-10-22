@@ -30,7 +30,8 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
             // Адаптивный тайм-аут после быстрых OBD-ответов может быть ~десятки мс — шлюз может отвечать дольше.
             // ATAT0 + ATSTFF: ждать до ~1 с.
             if (!setup(listOf("ATH1", "ATCAF0", "ATAT0", "ATSTFF", "ATSH200", "ATCF200", "ATCM700"))) return Tp20Result.Failed("настройка адаптера", "адаптер не принял команды сырого режима")
-            val resp = proto.send("%02XC00010000301".format(m.address), 1000, 0)
+            // Тайм-ауты приложения больше ожидания адаптера (ATSTFF ≈ 1 с), иначе ответы съезжают.
+            val resp = proto.send("%02XC00010000301".format(m.address), 3000, 0)
             if (resp is AdapterResponse.Disconnected) return Tp20Result.Disconnected
             val all = frames(resp)
             val frame = all.firstOrNull { it.size >= 2 && (it[1] == 0xD0 || it[1] in 0xD6..0xD8) }
@@ -40,7 +41,7 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
             log.info("TP2.0 %02X: канал tx=%03X rx=%03X".format(m.address, tx, rx))
 
             if (!setup(listOf("ATSH%03X".format(tx), "ATCRA%03X".format(rx)))) return Tp20Result.Failed("переключение ID", "адаптер не принял ATSH/ATCRA")
-            val params = proto.send("A00F8AFF32FF", 1000, 0)
+            val params = proto.send("A00F8AFF32FF", 3000, 0)
             if (params is AdapterResponse.Disconnected) return Tp20Result.Disconnected
             if (frames(params).none { it.firstOrNull() == 0xA1 }) {
                 closeChannel()
@@ -59,7 +60,7 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
     /** Отправка одного KWP-запроса и сборка ответа с подтверждениями. */
     private suspend fun readKwp(kwp: List<Int>): IntArray? {
         val payload = listOf(0x00, kwp.size) + kwp
-        var resp = proto.send("10" + payload.joinToString("") { "%02X".format(it) }, 1500, 0)
+        var resp = proto.send("10" + payload.joinToString("") { "%02X".format(it) }, 3000, 0)
         val data = mutableListOf<Int>()
         var seen = 0
         repeat(12) {
@@ -82,14 +83,14 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
             }
             when {
                 last -> {
-                    needAck?.let { proto.send("B%X".format(it), 300, 0) }
+                    needAck?.let { proto.send("B%X".format(it), 3000, 0) }
                     return assemble(data)
                 }
-                needAck != null -> resp = proto.send("B%X".format(needAck), 1500, 0)
+                needAck != null -> resp = proto.send("B%X".format(needAck), 3000, 0)
                 // Пока только подтверждение или промежуточные кадры: проверка связи A3 даёт адаптеру «послушать» дальше.
                 else -> {
                     if (fs.isEmpty() && seen == 0) return null
-                    resp = proto.send("A3", 1000, 0)
+                    resp = proto.send("A3", 3000, 0)
                 }
             }
         }
@@ -97,7 +98,7 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
     }
 
     private suspend fun closeChannel() {
-        proto.send("A8", 500, 0)
+        proto.send("A8", 3000, 0)
     }
 
     private suspend fun setup(cmds: List<String>): Boolean {
