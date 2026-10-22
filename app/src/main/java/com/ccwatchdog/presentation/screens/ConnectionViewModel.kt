@@ -2,7 +2,6 @@ package com.ccwatchdog.presentation.screens
 
 import android.app.Application
 import android.content.Context
-import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,6 +23,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** Строка списка устройств: устройство + уровень сигнала (только для найденных BLE). */
 data class DeviceItem(val device: AdapterDevice, val rssi: Int? = null, val remembered: Boolean = false)
@@ -102,7 +104,8 @@ class ConnectionViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearLog() = wa.exchangeLog.clear()
 
-    fun exportTo(uri: Uri): Boolean = runCatching {
+    /** Имя файла и текст журнала для экспорта. */
+    fun exportReport(): Pair<String, String> {
         val s = session.value
         val header = buildString {
             appendLine("CC Watchdog ${BuildConfig.VERSION_NAME} — журнал соединения")
@@ -112,10 +115,9 @@ class ConnectionViewModel(app: Application) : AndroidViewModel(app) {
             appendLine("ID адаптера: ${s.adapterId ?: "—"}; напряжение: ${s.voltage ?: "—"}; протокол: ${s.protocol ?: "—"}")
             append("Последняя ошибка: ${s.lastError ?: "—"}")
         }
-        getApplication<Application>().contentResolver.openOutputStream(uri)?.use {
-            it.write(ExchangeLog.format(log.value, header).toByteArray(Charsets.UTF_8))
-        } ?: error("нет потока")
-    }.isSuccess
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        return "ccwatchdog-connection-$stamp.txt" to ExchangeLog.format(log.value, header)
+    }
 
     private fun remember(d: AdapterDevice) {
         remembered.value = d

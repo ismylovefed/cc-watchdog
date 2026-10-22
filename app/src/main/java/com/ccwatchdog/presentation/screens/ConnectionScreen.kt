@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +57,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ccwatchdog.logging.ExchangeLog
+import com.ccwatchdog.logging.ReportExporter
+import androidx.compose.material3.AlertDialog
 import com.ccwatchdog.logging.LogEntry
 import com.ccwatchdog.logging.LogKind
 import com.ccwatchdog.obd.Check
@@ -104,13 +107,30 @@ fun ConnectionScreen(vm: ConnectionViewModel = viewModel()) {
     val scanError by vm.scanError.collectAsStateWithLifecycle()
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri != null) {
-            val ok = vm.exportTo(uri)
-            Toast.makeText(context, if (ok) "Журнал сохранён" else "Не удалось сохранить журнал", Toast.LENGTH_SHORT).show()
-        }
+    var exportOpen by remember { mutableStateOf(false) }
+    if (exportOpen) {
+        ExportDialog(
+            onDismiss = { exportOpen = false },
+            onSave = {
+                exportOpen = false
+                val (name, text) = vm.exportReport()
+                val msg = runCatching { "Сохранено: " + ReportExporter.saveToDownloads(context, name, text) }
+                    .getOrElse { "Не удалось сохранить: ${it.message}" }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            },
+            onShare = {
+                exportOpen = false
+                val (name, text) = vm.exportReport()
+                runCatching { context.startActivity(ReportExporter.shareIntent(context, name, text)) }
+                    .onFailure { Toast.makeText(context, "Нет приложения для отправки: ${it.message}", Toast.LENGTH_LONG).show() }
+            },
+        )
     }
-    val openBtSettings = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+    val openBtSettings = {
+        runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+            .onFailure { Toast.makeText(context, "Настройки Bluetooth недоступны", Toast.LENGTH_SHORT).show() }
+        Unit
+    }
 
     val adapterPanel: @Composable (Modifier) -> Unit = { m ->
         AdapterPanel(
@@ -133,10 +153,7 @@ fun ConnectionScreen(vm: ConnectionViewModel = viewModel()) {
     val logPanel: @Composable (Modifier) -> Unit = { m ->
         LogPanel(
             entries = log,
-            onExport = {
-                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-                exportLauncher.launch("ccwatchdog-connection-$stamp.txt")
-            },
+            onExport = { exportOpen = true },
             onClear = vm::clearLog,
             modifier = m,
         )
@@ -378,4 +395,20 @@ private fun LogPanel(entries: List<LogEntry>, onExport: () -> Unit, onClear: () 
             }
         }
     }
+}
+
+@Composable
+private fun ExportDialog(onDismiss: () -> Unit, onSave: () -> Unit, onShare: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text("Экспорт журнала") },
+        text = { Text("MAC-адрес адаптера в файле частично скрыт.", style = MaterialTheme.typography.bodyMedium) },
+        confirmButton = {
+            TextButton(onClick = onShare, modifier = Modifier.heightIn(min = 48.dp)) { Text("Отправить…") }
+        },
+        dismissButton = {
+            TextButton(onClick = onSave, modifier = Modifier.heightIn(min = 48.dp)) { Text("В «Загрузки»") }
+        },
+    )
 }
