@@ -94,7 +94,12 @@ def cmd_poll(_):
             print(f"Пропущено сообщение от чужого id {pid}")
             continue
         hist = call("messages.getHistory", peer_id=pid, count=50)
-        msgs = sorted((m for m in hist.get("items", []) if m.get("out") == 0 and m["id"] > st["last_id"]), key=lambda m: m["id"])
+        # Первый запуск: старую переписку не тянем — только последние сутки.
+        since = time.time() - 86400 if st["last_id"] == 0 else 0
+        msgs = sorted(
+            (m for m in hist.get("items", []) if m.get("out") == 0 and m["id"] > st["last_id"] and m["date"] >= since),
+            key=lambda m: m["id"],
+        )
         os.makedirs(INBOX, exist_ok=True)
         for m in msgs:
             stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(m["date"]))
