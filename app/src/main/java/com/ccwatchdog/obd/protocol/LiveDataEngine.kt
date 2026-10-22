@@ -143,7 +143,12 @@ class LiveDataEngine(
         val proto = session.protocol ?: return null
         return bus.withLock {
             setHeader(proto, FUNCTIONAL)
-            block(proto)
+            try {
+                block(proto)
+            } finally {
+                // Блок мог сменить заголовок/фильтры (UDS, TP2.0) — опрос заново выставит адресацию.
+                header = null
+            }
         }
     }
 

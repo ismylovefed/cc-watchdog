@@ -29,6 +29,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -56,9 +62,30 @@ import java.util.Locale
 
 private val dtFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DiagnosticsScreen(onOpenConnection: () -> Unit) {
+    val app = LocalContext.current.applicationContext as WatchdogApp
+    val session by app.session.state.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf("Ошибки OBD-II", "Блоки VAG").forEachIndexed { i, t ->
+                SegmentedButton(
+                    selected = tab == i,
+                    onClick = { tab = i },
+                    shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    modifier = Modifier.heightIn(min = 56.dp),
+                ) { Text(t) }
+            }
+        }
+        if (tab == 0) ObdDiagnosticsSection(onOpenConnection) else VagSection(session.phase == Phase.READY, onOpenConnection)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DiagnosticsScreen(onOpenConnection: () -> Unit, vm: DiagnosticsViewModel = viewModel()) {
+private fun ObdDiagnosticsSection(onOpenConnection: () -> Unit, vm: DiagnosticsViewModel = viewModel()) {
     val app = LocalContext.current.applicationContext as WatchdogApp
     val session by app.session.state.collectAsStateWithLifecycle()
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -71,7 +98,7 @@ fun DiagnosticsScreen(onOpenConnection: () -> Unit, vm: DiagnosticsViewModel = v
     var noteFor by remember { mutableStateOf<String?>(null) }
     val c = LocalStatusColors.current
 
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = vm::read, enabled = ready && ui.busy == null, modifier = Modifier.heightIn(min = 56.dp)) {
                 Text(if (ui.busy == DiagBusy.READING) "Чтение…" else "Прочитать ошибки")
