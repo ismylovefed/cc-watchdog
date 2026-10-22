@@ -129,7 +129,47 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
         }
     }
 
+    /**
+     * Пассивная проверка: 2 с прослушивания шины без запроса (фон), затем запрос открытия канала TP2.0
+     * к блоку [address] и ещё 2 с прослушивания. ATMA — только приём; остановка — любой командой (ATI).
+     * Итог — какие CAN ID вообще видны и пришёл ли ответ 0x200+адрес.
+     */
+    suspend fun monitorProbe(address: Int = 0x01): String {
+        try {
+            if (!setup(listOf("ATH1", "ATCAF0", "ATSH200", "ATCF000", "ATCM000"))) return "адаптер не принял команды сырого режима"
+            val before = listen()
+            val setupResp = proto.send("%02XC00010000301".format(address), 3000, 0)
+            val after = listen()
+            val target = "%03X".format(0x200 + address)
+            return buildString {
+                append("фон: ").append(summary(before))
+                append("; ответ на открытие: ").append(rawText(setupResp))
+                append("; после запроса: ").append(summary(after))
+                append(if ((after + before).any { it.startsWith(target) }) "; ЕСТЬ кадры $target" else "; кадров $target нет")
+            }
+        } finally {
+            setup(listOf("ATCAF1", "ATAT1", "ATST32", "ATCF000", "ATCM000", "ATAR"))
+        }
+    }
+
+    /** ATMA на 2 с: возвращает строки кадров. Монитор останавливается следующей командой. */
+    private suspend fun listen(): List<String> {
+        val r = proto.send("ATMA", 2000, 0)
+        val text = when (r) {
+            is AdapterResponse.Timeout -> r.partial
+            is AdapterResponse.Lines -> r.raw
+            else -> ""
+        }
+        proto.send("ATI", 2000, 0) // остановка монитора (символ прерывает ATMA)
+        return text.split('\r', '\n').map { it.trim() }.filter { it.matches(Regex("^[0-9A-F]{3}( [0-9A-F]{2})+$")) }
+    }
+
     companion object {
+        /** Сводка по кадрам монитора: число и встреченные ID. */
+        fun summary(lines: List<String>): String =
+            if (lines.isEmpty()) "кадров нет"
+            else "${lines.size} кадров, ID: " + lines.groupingBy { it.take(3) }.eachCount().entries.joinToString(" ") { "${it.key}×${it.value}" }
+
         fun rawText(r: AdapterResponse) = when (r) {
             is AdapterResponse.Lines -> r.lines.joinToString(" | ")
             AdapterResponse.NoData -> "NO DATA"

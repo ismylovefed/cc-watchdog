@@ -55,6 +55,14 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
             }
             rep.results.forEach { save(it) }
             saveAdapterCapabilities(rep.results, opts.tp20)
+            rep.monitor?.let { ev ->
+                dao.upsertCapability(
+                    CapabilityEntity(
+                        "adapter.tp20_monitor", "Прослушивание шины после открытия TP2.0 (ATMA)",
+                        if (ev.contains("ЕСТЬ кадры")) SupportStatus.SUPPORTED.name else SupportStatus.UNVERIFIED.name, ev, System.currentTimeMillis(),
+                    ),
+                )
+            }
             rep.rawCan?.let { (ok, ev) ->
                 dao.upsertCapability(
                     CapabilityEntity(

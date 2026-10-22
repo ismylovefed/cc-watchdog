@@ -20,8 +20,13 @@ data class ModuleScan(
     val checkedAtMillis: Long,
 )
 
-/** [rawCan] — итог самопроверки сырого режима адаптера (null — не проверялся). */
-data class ScanReport(val results: List<ModuleScan>, val disconnected: Boolean, val rawCan: Pair<Boolean, String>? = null)
+/** [rawCan] — итог самопроверки сырого режима; [monitor] — итог пассивного прослушивания TP2.0 (null — не проверялись). */
+data class ScanReport(
+    val results: List<ModuleScan>,
+    val disconnected: Boolean,
+    val rawCan: Pair<Boolean, String>? = null,
+    val monitor: String? = null,
+)
 
 /**
  * Обход согласованного списка блоков: сначала UDS (22 F187/F189/F197, при разрешении 19 02),
@@ -63,7 +68,13 @@ class ModuleScanner(
                 out += r
             }
         }
-        return ScanReport(out, disconnected = false, rawCan = raw)
+        var monitor: String? = null
+        if (tp20 && out.none { it.protocol == "TP2.0" }) {
+            onProgress(modules.first(), "прослушивание шины (TP2.0)")
+            monitor = Tp20Client(proto, log).monitorProbe(0x01)
+            log.info("прослушивание шины: $monitor")
+        }
+        return ScanReport(out, disconnected = false, rawCan = raw, monitor = monitor)
     }
 
     /** null — связь потеряна. */
