@@ -3,6 +3,7 @@
 
   python -I tools/vk_bridge.py check            — проверить ключ, показать сообщество
   python -I tools/vk_bridge.py poll             — забрать новые сообщения и файлы в logs/inbox/
+  python -I tools/vk_bridge.py watch            — опрос раз в минуту, выход при новом сообщении
   python -I tools/vk_bridge.py send --file F    — отправить текст файла владельцу (длинный текст режется)
   python -I tools/vk_bridge.py send --text "…"  — отправить короткий текст владельцу
 
@@ -78,6 +79,28 @@ def cmd_check(_):
 
 
 def cmd_poll(_):
+    out = poll_once()
+    print(json.dumps(out, ensure_ascii=False, indent=1) if out else "Новых сообщений нет")
+
+
+def cmd_watch(a):
+    """Опрос раз в interval секунд; завершается, как только пришло новое сообщение (чтобы разбудить Claude)."""
+    while True:
+        try:
+            out = poll_once()
+        except SystemExit as e:
+            print(f"ошибка опроса: {e}", flush=True)
+            out = []
+        except Exception as e:  # сеть недоступна и т. п. — пробуем снова
+            print(f"ошибка сети: {e}", flush=True)
+            out = []
+        if out:
+            print(json.dumps(out, ensure_ascii=False, indent=1), flush=True)
+            return
+        time.sleep(a.interval)
+
+
+def poll_once():
     owner = read_secret("vk_owner_id.txt")
     st = load_state()
     convs = call("messages.getConversations", filter="unread", count=50)
@@ -128,7 +151,7 @@ def cmd_poll(_):
         if msgs:
             call("messages.markAsRead", peer_id=pid)
     save_state(st)
-    print(json.dumps(out, ensure_ascii=False, indent=1) if out else "Новых сообщений нет")
+    return out
 
 
 def chunks(text):
@@ -165,6 +188,8 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check")
     sub.add_parser("poll")
+    w = sub.add_parser("watch")
+    w.add_argument("--interval", type=int, default=60)
     s = sub.add_parser("send")
     s.add_argument("--file")
     s.add_argument("--text")
@@ -172,7 +197,7 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
-    {"check": cmd_check, "poll": cmd_poll, "send": cmd_send}[a.cmd](a)
+    {"check": cmd_check, "poll": cmd_poll, "watch": cmd_watch, "send": cmd_send}[a.cmd](a)
 
 
 if __name__ == "__main__":
