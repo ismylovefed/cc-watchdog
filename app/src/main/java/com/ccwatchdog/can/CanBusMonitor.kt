@@ -227,10 +227,14 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
         val f = File(dir, "can-dump-%d.csv".format(System.currentTimeMillis()))
         val t0 = c.firstOrNull()?.atMillis ?: 0L
         f.writeText(buildString {
-            appendLine("t_ms,id,ext,dlc,data")
-            c.forEach { appendLine("${it.atMillis - t0},${it.idHex},${if (it.extended) 1 else 0},${it.data.size},${it.dataHex}") }
+            // epoch_ms — для сопоставления с записью OBD-II по времени. Кадры с VIN (65F) скрыты.
+            appendLine("t_ms,epoch_ms,id,ext,dlc,data")
+            c.forEach {
+                val data = if (!it.extended && it.id in REDACTED_IDS) "скрыто" else it.dataHex
+                appendLine("${it.atMillis - t0},${it.atMillis},${it.idHex},${if (it.extended) 1 else 0},${it.data.size},$data")
+            }
             // Сырые байты порта — для разбора, если формат адаптера не совпал с ожидаемым.
-            if (raw != null) {
+            if (raw != null && c.isEmpty()) { // сырые байты — только если кадры не распознаны
                 appendLine("# raw_bytes=${raw.size}")
                 raw.toList().chunked(32).forEach { line -> appendLine("# " + line.joinToString(" ") { b -> "%02X".format(b.toInt() and 0xFF) }) }
             }
@@ -246,5 +250,8 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
 
     companion object {
         private const val ACTION_PERMISSION = "com.ccwatchdog.USB_PERMISSION"
+
+        /** 0x65F на шине комфорта PQ передаёт VIN по частям — в экспорт не попадает (ТЗ §14). */
+        val REDACTED_IDS = setOf(0x65F)
     }
 }
