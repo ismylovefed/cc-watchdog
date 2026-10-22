@@ -1,9 +1,13 @@
 package com.ccwatchdog
 
 import android.app.Application
+import android.content.Context
 import com.ccwatchdog.logging.CrashRecorder
 import com.ccwatchdog.logging.ExchangeLog
 import com.ccwatchdog.obd.AdapterSession
+import com.ccwatchdog.obd.protocol.LiveDataEngine
+import com.ccwatchdog.obd.protocol.Pids
+import com.ccwatchdog.obd.protocol.PollProfile
 import com.ccwatchdog.obd.transport.BleGattTransport
 import com.ccwatchdog.obd.transport.BluetoothSppTransport
 import com.ccwatchdog.obd.transport.TransportKind
@@ -22,7 +26,9 @@ class WatchdogApp : Application() {
         val crashes = CrashRecorder(File(filesDir, "last_crash.txt"))
         crashes.takeLast()?.let { exchangeLog.error("предыдущий сбой приложения:\n$it") }
         crashes.install()
+        liveData.start()
     }
+
     val session by lazy {
         AdapterSession(
             scope = appScope,
@@ -33,5 +39,17 @@ class WatchdogApp : Application() {
             },
             log = exchangeLog,
         )
+    }
+
+    val liveData by lazy {
+        val prefs = getSharedPreferences("live", Context.MODE_PRIVATE)
+        val selection = prefs.getStringSet("pids", null)?.mapNotNull { it.toIntOrNull(16) }?.toSet() ?: Pids.DEFAULT_SELECTION
+        val profile = runCatching { PollProfile.valueOf(prefs.getString("profile", "") ?: "") }.getOrDefault(PollProfile.GENTLE)
+        LiveDataEngine(appScope, session, exchangeLog, selection, profile) { pids, p ->
+            prefs.edit()
+                .putStringSet("pids", pids.map { "%02X".format(it) }.toSet())
+                .putString("profile", p.name)
+                .apply()
+        }
     }
 }

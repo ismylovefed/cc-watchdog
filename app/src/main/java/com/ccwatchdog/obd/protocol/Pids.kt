@@ -1,0 +1,82 @@
+package com.ccwatchdog.obd.protocol
+
+/**
+ * Стандартные PID OBD-II, сервис 01 (SAE J1979 / ISO 15031-5). A, B, … — байты данных ответа.
+ * Поддержка каждого PID конкретным ЭБУ определяется только опросом битовых масок (0100, 0120, …).
+ */
+data class PidDef(
+    val pid: Int,
+    val name: String,
+    val unit: String,
+    val bytes: Int,
+    val decimals: Int,
+    val decode: (IntArray) -> Double,
+    val text: ((Double) -> String)? = null,
+) {
+    val hex: String get() = "%02X".format(pid)
+
+    fun format(v: Double): String = text?.invoke(v) ?: if (decimals == 0) "%.0f".format(v) else "%.${decimals}f".format(v)
+}
+
+object Pids {
+    private fun a(d: IntArray) = d[0].toDouble()
+    private fun ab(d: IntArray) = (d[0] * 256 + d[1]).toDouble()
+    private fun pct(d: IntArray) = d[0] * 100.0 / 255.0
+    private fun temp(d: IntArray) = d[0] - 40.0
+    private fun trim(d: IntArray) = (d[0] - 128) * 100.0 / 128.0
+    private fun lambda(d: IntArray) = ab(d) * 2.0 / 65536.0
+
+    /** Статус топливной системы (PID 03), байт A — одно из значений по SAE J1979. */
+    private fun fuelStatus(v: Double): String = when (v.toInt()) {
+        0 -> "—"
+        1 -> "разомкн. (прогрев)"
+        2 -> "замкнутый контур"
+        4 -> "разомкн. (нагрузка)"
+        8 -> "разомкн. (неисправность)"
+        16 -> "замкн. (неиспр. датчика)"
+        else -> "код ${v.toInt()}"
+    }
+
+    val all: Map<Int, PidDef> = listOf(
+        PidDef(0x03, "Топливная система", "", 1, 0, ::a, ::fuelStatus),
+        PidDef(0x04, "Расчётная нагрузка", "%", 1, 0, ::pct),
+        PidDef(0x05, "Охлаждающая жидкость", "°C", 1, 0, ::temp),
+        PidDef(0x06, "Топл. коррекция кратк., банк 1", "%", 1, 1, ::trim),
+        PidDef(0x07, "Топл. коррекция долг., банк 1", "%", 1, 1, ::trim),
+        PidDef(0x0B, "Давление во впуске (абс.)", "кПа", 1, 0, ::a),
+        PidDef(0x0C, "Обороты", "об/мин", 2, 0, { ab(it) / 4.0 }),
+        PidDef(0x0D, "Скорость", "км/ч", 1, 0, ::a),
+        PidDef(0x0E, "Угол опережения", "°", 1, 1, { it[0] / 2.0 - 64.0 }),
+        PidDef(0x0F, "Впускной воздух", "°C", 1, 0, ::temp),
+        PidDef(0x10, "Расход воздуха (MAF)", "г/с", 2, 1, { ab(it) / 100.0 }),
+        PidDef(0x11, "Дроссель", "%", 1, 0, ::pct),
+        PidDef(0x14, "Лямбда-зонд B1S1, напряжение", "В", 2, 3, { it[0] / 200.0 }),
+        PidDef(0x15, "Лямбда-зонд B1S2, напряжение", "В", 2, 3, { it[0] / 200.0 }),
+        PidDef(0x1F, "Время с пуска", "с", 2, 0, ::ab),
+        PidDef(0x21, "Пробег с горящим MIL", "км", 2, 0, ::ab),
+        PidDef(0x24, "Лямбда B1S1 (широкополосный)", "λ", 4, 3, ::lambda),
+        PidDef(0x2F, "Уровень топлива", "%", 1, 0, ::pct),
+        PidDef(0x31, "Пробег после сброса ошибок", "км", 2, 0, ::ab),
+        PidDef(0x33, "Атмосферное давление", "кПа", 1, 0, ::a),
+        PidDef(0x34, "Лямбда B1S1 (широкополосный, ток)", "λ", 4, 3, ::lambda),
+        PidDef(0x3C, "Катализатор B1S1, температура", "°C", 2, 0, { ab(it) / 10.0 - 40.0 }),
+        PidDef(0x42, "Напряжение ЭБУ", "В", 2, 2, { ab(it) / 1000.0 }),
+        PidDef(0x43, "Абсолютная нагрузка", "%", 2, 0, { ab(it) * 100.0 / 255.0 }),
+        PidDef(0x44, "Заданная лямбда", "λ", 2, 3, ::lambda),
+        PidDef(0x45, "Относительный дроссель", "%", 1, 0, ::pct),
+        PidDef(0x46, "Наружный воздух", "°C", 1, 0, ::temp),
+        PidDef(0x47, "Дроссель, датчик B", "%", 1, 0, ::pct),
+        PidDef(0x49, "Педаль газа D", "%", 1, 0, ::pct),
+        PidDef(0x4A, "Педаль газа E", "%", 1, 0, ::pct),
+        PidDef(0x4C, "Заданное открытие дросселя", "%", 1, 0, ::pct),
+        PidDef(0x5C, "Температура масла", "°C", 1, 0, ::temp),
+    ).associateBy { it.pid }
+
+    /** Параметры, показываемые по умолчанию (если ЭБУ их поддерживает). */
+    val DEFAULT_SELECTION = setOf(0x0C, 0x0D, 0x05, 0x0F, 0x04, 0x11, 0x0B, 0x5C)
+
+    /** 0x00, 0x20, 0x40… — служебные PID «поддерживаемые PID», не измерения. */
+    fun isSupportMask(pid: Int) = pid % 0x20 == 0
+
+    fun decode(def: PidDef, data: IntArray): Double? = if (data.size < def.bytes) null else def.decode(data)
+}

@@ -203,7 +203,7 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
             Box(Modifier.fillMaxSize()) {
                 when (d) {
                     Destination.Home -> HomeScreen(onOpenConnection = { navigate(Destination.Connection) })
-                    Destination.Gauges -> GaugesScreen()
+                    Destination.Gauges -> GaugesScreen(onOpenConnection = { navigate(Destination.Connection) })
                     Destination.Diagnostics -> DiagnosticsScreen()
                     Destination.Coding -> CodingScreen()
                     Destination.Dsg -> DsgScreen()
