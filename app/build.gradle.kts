@@ -45,7 +45,8 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
     sourceSets {
-        getByName("test").assets.srcDir("$projectDir/schemas")
+        // Robolectric берёт assets из варианта debug — схемы нужны тестам миграций (в release не попадают).
+        getByName("debug").assets.srcDir("$projectDir/schemas")
     }
     lint {
         abortOnError = true

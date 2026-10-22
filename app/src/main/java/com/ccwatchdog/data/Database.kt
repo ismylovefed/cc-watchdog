@@ -1,6 +1,7 @@
 package com.ccwatchdog.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -124,14 +125,107 @@ interface TelemetryDao {
     suspend fun lastSampleTime(id: Long): Long?
 }
 
-@Database(entities = [RecordingSession::class, TelemetrySample::class], version = 1, exportSchema = true)
+/** Снимок чтения кодов (ТЗ §8): когда, MIL, и полный отчёт JSON для повторного экспорта. */
+@Entity(tableName = "dtc_snapshot")
+data class DtcSnapshot(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestamp: Long,
+    val mil: Boolean?,
+    @ColumnInfo(name = "dtc_count") val dtcCount: Int?,
+    /** Источник: «read» — обычное чтение, «after_clear» — перечитывание после очистки. */
+    val reason: String,
+    @ColumnInfo(name = "report_json") val reportJson: String,
+)
+
+@Entity(
+    tableName = "dtc_entry",
+    foreignKeys = [ForeignKey(DtcSnapshot::class, ["id"], ["snapshot_id"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("snapshot_id"), Index("code")],
+)
+data class DtcEntry(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @ColumnInfo(name = "snapshot_id") val snapshotId: Long,
+    val ecu: String,
+    val kind: String,
+    val code: String,
+)
+
+/** Пользовательский комментарий к коду. */
+@Entity(tableName = "dtc_note")
+data class DtcNote(@PrimaryKey val code: String, val comment: String, @ColumnInfo(name = "updated_at") val updatedAt: Long)
+
+/** Журнал операций записи в автомобиль (ТЗ §15): время, блок, операция, до/после, результат, ошибка. */
+@Entity(tableName = "operation_log")
+data class OperationLog(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestamp: Long,
+    val ecu: String?,
+    val operation: String,
+    val before: String?,
+    val after: String?,
+    val result: String,
+    val error: String?,
+)
+
+data class CodeHistory(
+    val code: String,
+    @ColumnInfo(name = "first_seen") val firstSeen: Long,
+    @ColumnInfo(name = "last_seen") val lastSeen: Long,
+    val times: Int,
+)
+
+@Dao
+interface DiagnosticDao {
+    @Insert
+    suspend fun insertSnapshot(s: DtcSnapshot): Long
+
+    @Insert
+    suspend fun insertEntries(e: List<DtcEntry>)
+
+    @Query("SELECT * FROM dtc_snapshot ORDER BY timestamp DESC LIMIT 1")
+    suspend fun lastSnapshot(): DtcSnapshot?
+
+    @Query(
+        """SELECT e.code AS code, MIN(s.timestamp) AS first_seen, MAX(s.timestamp) AS last_seen,
+           COUNT(DISTINCT s.id) AS times
+           FROM dtc_entry e JOIN dtc_snapshot s ON s.id = e.snapshot_id
+           GROUP BY e.code ORDER BY last_seen DESC""",
+    )
+    fun observeCodeHistory(): Flow<List<CodeHistory>>
+
+    @Query("SELECT COUNT(*) FROM dtc_snapshot")
+    fun observeSnapshotCount(): Flow<Int>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertNote(n: DtcNote)
+
+    @Query("DELETE FROM dtc_note WHERE code = :code")
+    suspend fun deleteNote(code: String)
+
+    @Query("SELECT * FROM dtc_note")
+    fun observeNotes(): Flow<List<DtcNote>>
+
+    @Insert
+    suspend fun insertOperation(o: OperationLog): Long
+
+    @Query("SELECT * FROM operation_log ORDER BY timestamp DESC")
+    fun observeOperations(): Flow<List<OperationLog>>
+}
+
+@Database(
+    entities = [RecordingSession::class, TelemetrySample::class, DtcSnapshot::class, DtcEntry::class, DtcNote::class, OperationLog::class],
+    version = 2,
+    exportSchema = true,
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
+)
 abstract class WatchdogDatabase : RoomDatabase() {
     abstract fun telemetry(): TelemetryDao
+    abstract fun diagnostics(): DiagnosticDao
 
     companion object {
         const val NAME = "watchdog.db"
 
-        /** Миграции добавляются сюда при каждом изменении схемы (ТЗ §14). */
+        /** Ручные миграции (ТЗ §14). 1→2 — автоматическая: только новые таблицы диагностики. */
         val MIGRATIONS = emptyArray<androidx.room.migration.Migration>()
 
         fun create(context: Context): WatchdogDatabase =

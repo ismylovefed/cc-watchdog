@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -26,18 +25,6 @@ import com.ccwatchdog.presentation.components.Panel
 import com.ccwatchdog.presentation.components.StatusChip
 import com.ccwatchdog.presentation.components.SupportStatusChip
 import com.ccwatchdog.presentation.theme.LocalStatusColors
-
-@Composable
-fun DiagnosticsScreen() {
-    Panel(Modifier.fillMaxWidth()) {
-        EmptyState(
-            Icons.Outlined.ErrorOutline,
-            "Блоки не опрошены",
-            "Чтение стандартных ошибок двигателя появится на этапе 4, после подтверждения связи с ЭБУ. " +
-                "Отсутствие ответа не означает отсутствия блока или неисправности.",
-        )
-    }
-}
 
 private val codingSections = listOf(
     "Свет и наружное освещение",
