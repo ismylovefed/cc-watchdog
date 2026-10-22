@@ -35,6 +35,8 @@ fun LineChart(
     modifier: Modifier = Modifier,
     height: Dp = 240.dp,
     showAxes: Boolean = true,
+    /** Время события — вертикальная линия на графике. */
+    markerT: Long? = null,
 ) {
     var zoom by remember(points) { mutableFloatStateOf(1f) }
     var offset by remember(points) { mutableFloatStateOf(0f) } // доля полной шкалы слева
@@ -103,6 +105,9 @@ fun LineChart(
             }
         }
         drawPath(path, line, style = Stroke(width = 3f))
+        if (markerT != null && markerT in visStart..visEnd) {
+            drawLine(gap, Offset(x(markerT), 0f), Offset(x(markerT), h), strokeWidth = 2f)
+        }
 
         fun mmss(t: Long): String {
             val s = (t - startMillis) / 1000

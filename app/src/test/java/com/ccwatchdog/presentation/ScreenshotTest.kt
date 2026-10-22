@@ -39,6 +39,16 @@ class ScreenshotTest {
     @get:Rule
     val rule = createAndroidComposeRule<ComponentActivity>()
 
+    /** Robolectric сбрасывает окружение между тестами — подписки на базу и фоновые задачи надо остановить. */
+    @org.junit.After
+    fun tearDown() {
+        rule.activity.viewModelStore.clear()
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<com.ccwatchdog.WatchdogApp>()
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.delay(50) }
+        app.appScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        runCatching { app.database.close() }
+    }
+
     private fun shoot(name: String, width: WindowWidthSizeClass, d: Destination) {
         rule.setContent {
             WatchdogTheme {

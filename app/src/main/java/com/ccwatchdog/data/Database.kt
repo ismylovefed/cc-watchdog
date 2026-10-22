@@ -261,24 +261,70 @@ interface VagDao {
     fun observeCapabilities(): Flow<List<CapabilityEntity>>
 }
 
+/**
+ * Пользовательское событие (ТЗ §11, §13): «рывок DSG», «необычный звук», «предупреждение», «другое».
+ * [dataJson] — значения параметров в окне до/после события (только реально полученные; пропуски = null),
+ * [completeness] — честное описание полноты данных (связь, буфер, пропуски).
+ */
+@Entity(tableName = "user_event", indices = [Index("timestamp")])
+data class UserEvent(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val timestamp: Long,
+    val type: String,
+    val comment: String?,
+    @ColumnInfo(name = "connection_phase") val connectionPhase: String,
+    @ColumnInfo(name = "recording_session_id") val recordingSessionId: Long?,
+    /** Мгновенные значения на момент нажатия: «PID@ЭБУ=значение» через «;» (только свежие). */
+    val moment: String?,
+    @ColumnInfo(name = "data_json") val dataJson: String?,
+    /** Коды OBD-II, прочитанные сразу после окна (null — не читались/нет связи). */
+    val dtcs: String?,
+    val completeness: String,
+)
+
+@Dao
+interface EventDao {
+    @Insert
+    suspend fun insert(e: UserEvent): Long
+
+    @Query("UPDATE user_event SET comment = :comment WHERE id = :id")
+    suspend fun setComment(id: Long, comment: String?)
+
+    @Query("UPDATE user_event SET data_json = :json, dtcs = :dtcs, completeness = :completeness WHERE id = :id")
+    suspend fun complete(id: Long, json: String?, dtcs: String?, completeness: String)
+
+    @Query("DELETE FROM user_event WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT * FROM user_event ORDER BY timestamp DESC")
+    fun observeAll(): Flow<List<UserEvent>>
+
+    @Query("SELECT * FROM user_event WHERE id = :id")
+    suspend fun get(id: Long): UserEvent?
+
+    @Query("SELECT COUNT(*) FROM user_event WHERE type = :type")
+    suspend fun countByType(type: String): Int
+}
+
 @Database(
     entities = [
         RecordingSession::class, TelemetrySample::class, DtcSnapshot::class, DtcEntry::class, DtcNote::class, OperationLog::class,
-        VagModuleEntity::class, CapabilityEntity::class,
+        VagModuleEntity::class, CapabilityEntity::class, UserEvent::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 abstract class WatchdogDatabase : RoomDatabase() {
     abstract fun telemetry(): TelemetryDao
     abstract fun diagnostics(): DiagnosticDao
     abstract fun vag(): VagDao
+    abstract fun events(): EventDao
 
     companion object {
         const val NAME = "watchdog.db"
 
-        /** Ручные миграции (ТЗ §14). 1→2, 2→3 — автоматические: только новые таблицы. */
+        /** Ручные миграции (ТЗ §14). 1→2, 2→3, 3→4 — автоматические: только новые таблицы. */
         val MIGRATIONS = emptyArray<androidx.room.migration.Migration>()
 
         fun create(context: Context): WatchdogDatabase =

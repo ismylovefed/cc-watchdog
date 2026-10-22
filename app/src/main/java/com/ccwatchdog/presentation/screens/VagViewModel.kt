@@ -3,6 +3,7 @@ package com.ccwatchdog.presentation.screens
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ccwatchdog.data.safeDb
 import com.ccwatchdog.BuildConfig
 import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.data.CapabilityEntity
@@ -30,8 +31,8 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
     private val wa = app as WatchdogApp
     private val dao = wa.database.vag()
 
-    val modules: StateFlow<List<VagModuleEntity>> = dao.observeModules().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val capabilities: StateFlow<List<CapabilityEntity>> = dao.observeCapabilities().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val modules: StateFlow<List<VagModuleEntity>> = dao.observeModules().safeDb().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val capabilities: StateFlow<List<CapabilityEntity>> = dao.observeCapabilities().safeDb().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _ui = MutableStateFlow(VagUi())
     val ui: StateFlow<VagUi> = _ui

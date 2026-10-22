@@ -3,6 +3,9 @@ package com.ccwatchdog
 import android.app.Application
 import android.content.Context
 import com.ccwatchdog.data.DashboardStore
+import com.ccwatchdog.data.EventRecorder
+import com.ccwatchdog.obd.protocol.DtcList
+import com.ccwatchdog.obd.protocol.DtcReader
 import com.ccwatchdog.data.Recorder
 import com.ccwatchdog.data.RecordingService
 import com.ccwatchdog.data.WatchdogDatabase
@@ -49,6 +52,27 @@ class WatchdogApp : Application() {
     val database by lazy { WatchdogDatabase.create(this) }
 
     val recorder by lazy { Recorder(appScope, database.telemetry(), liveData, session) }
+
+    val events by lazy {
+        EventRecorder(
+            scope = appScope,
+            dao = database.events(),
+            engine = liveData,
+            session = session,
+            recordingSessionId = { recorder.state.value.sessionId },
+            readDtcs = {
+                val primary = liveData.state.value.discovery.primaryEcu ?: "7E8"
+                liveData.exclusive { DtcReader(it).read(primary) }?.takeIf { !it.disconnected }?.let { r ->
+                    r.ecus.joinToString("; ") { e ->
+                        val codes = e.lists.entries.mapNotNull { (k, l) ->
+                            (l as? DtcList.Codes)?.codes?.takeIf { it.isNotEmpty() }?.joinToString(", ") { "$it (${k.title.lowercase()})" }
+                        }
+                        "${e.ecu}: " + codes.joinToString(", ").ifEmpty { "кодов нет" }
+                    }.ifEmpty { "блоки не ответили" }
+                }
+            },
+        )
+    }
 
     val session by lazy {
         AdapterSession(

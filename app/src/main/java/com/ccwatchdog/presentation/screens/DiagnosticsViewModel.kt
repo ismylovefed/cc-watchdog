@@ -3,6 +3,7 @@ package com.ccwatchdog.presentation.screens
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ccwatchdog.data.safeDb
 import com.ccwatchdog.BuildConfig
 import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.data.CodeHistory
@@ -45,10 +46,10 @@ class DiagnosticsViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(DiagUi())
     val ui: StateFlow<DiagUi> = _ui
 
-    val history: StateFlow<List<CodeHistory>> = dao.observeCodeHistory().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val history: StateFlow<List<CodeHistory>> = dao.observeCodeHistory().safeDb().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val notes: StateFlow<Map<String, String>> =
-        dao.observeNotes().map { l -> l.associate { it.code to it.comment } }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
-    val operations: StateFlow<List<OperationLog>> = dao.observeOperations().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        dao.observeNotes().safeDb().map { l -> l.associate { it.code to it.comment } }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+    val operations: StateFlow<List<OperationLog>> = dao.observeOperations().safeDb().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun read() {
         if (_ui.value.busy != null) return
