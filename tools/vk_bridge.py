@@ -169,10 +169,38 @@ def chunks(text):
     return parts
 
 
+def upload_doc(owner, path, title):
+    """Загрузка файла как документа в диалог с владельцем; возвращает строку вложения doc{owner}_{id}."""
+    srv = call("docs.getMessagesUploadServer", type="doc", peer_id=owner)
+    boundary = "----ccwatchdog%d" % random.randint(1, 10**9)
+    with open(path, "rb") as f:
+        content = f.read()
+    crlf = chr(13) + chr(10)
+    head = (
+        f"--{boundary}{crlf}"
+        f'Content-Disposition: form-data; name="file"; filename="{title}"{crlf}'
+        f"Content-Type: application/octet-stream{crlf}{crlf}"
+    )
+    body = head.encode() + content + f"{crlf}--{boundary}--{crlf}".encode()
+    req = urllib.request.Request(srv["upload_url"], data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        up = json.load(r)
+    if "file" not in up:
+        sys.exit(f"Загрузка отклонена: {up}")
+    saved = call("docs.save", file=up["file"], title=title)
+    d = saved.get("doc") or saved[0]
+    return f"doc{d['owner_id']}_{d['id']}"
+
+
 def cmd_send(a):
     owner = read_secret("vk_owner_id.txt")
     if not owner:
         sys.exit("Владелец не задан (.secrets/vk_owner_id.txt) — отправка запрещена")
+    if a.attach:
+        att = upload_doc(owner, a.attach, a.title or os.path.basename(a.attach))
+        call("messages.send", peer_id=owner, message=a.text or "", attachment=att, random_id=random.randint(1, 2**31 - 1))
+        print(f"отправлен файл: {att}")
+        return
     if a.file:
         with open(a.file, encoding="utf-8") as f:
             text = f.read()
@@ -193,6 +221,8 @@ def main():
     s = sub.add_parser("send")
     s.add_argument("--file")
     s.add_argument("--text")
+    s.add_argument("--attach")
+    s.add_argument("--title")
     a = p.parse_args()
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):

@@ -26,10 +26,13 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
 
     suspend fun identify(m: VagModule): Tp20Result {
         try {
-            if (!setup(listOf("ATH1", "ATCAF0", "ATSH200", "ATCRA%03X".format(0x200 + m.address)))) return Tp20Result.Failed("настройка адаптера", "адаптер не принял команды сырого режима")
+            // Широкий фильтр приёма 0x200–0x2FF: ответ на открытие канала ожидается на 0x200+адрес, но так видно любой.
+            if (!setup(listOf("ATH1", "ATCAF0", "ATSH200", "ATCF200", "ATCM700"))) return Tp20Result.Failed("настройка адаптера", "адаптер не принял команды сырого режима")
             val resp = proto.send("%02XC00010000301".format(m.address), 1000, 0)
             if (resp is AdapterResponse.Disconnected) return Tp20Result.Disconnected
-            val frame = frames(resp).firstOrNull() ?: return Tp20Result.Failed("открытие канала", describe(resp))
+            val all = frames(resp)
+            val frame = all.firstOrNull { it.size >= 2 && (it[1] == 0xD0 || it[1] in 0xD6..0xD8) }
+                ?: return Tp20Result.Failed("открытие канала", if (all.isEmpty()) describe(resp) else "чужие кадры: " + rawText(resp))
             val ids = parseSetup(frame) ?: return Tp20Result.Failed("открытие канала", "отказ: ${frame.joinToString(" ") { "%02X".format(it) }}")
             val (tx, rx) = ids
             log.info("TP2.0 %02X: канал tx=%03X rx=%03X".format(m.address, tx, rx))
@@ -46,7 +49,8 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
             closeChannel()
             return Tp20Result.Opened(tx, rx, ident?.let { kwpText(it) }, if (ident == null) "ответ KWP 1A 9B не получен" else null)
         } finally {
-            setup(listOf("ATCAF1", "ATAR"))
+            // Фильтр «принимать всё» и автоматический приём — адаптер возвращается в обычный режим.
+            setup(listOf("ATCAF1", "ATCF000", "ATCM000", "ATAR"))
         }
     }
 
@@ -107,7 +111,30 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
         is AdapterResponse.Lines -> "неожиданный ответ"
     }
 
+    /**
+     * Самопроверка сырого режима: стандартный OBD-запрос 01 00 вручную с байтом длины (02 01 00) на 7DF.
+     * Если двигатель отвечает — адаптер умеет отправлять «сырые» кадры, и дело не в нём.
+     */
+    suspend fun rawSelfTest(): Pair<Boolean, String> {
+        try {
+            if (!setup(listOf("ATH1", "ATCAF0", "ATSH7DF", "ATCF7E8", "ATCM7F8"))) return false to "адаптер не принял команды сырого режима"
+            val r = proto.send("020100", 1500, 0)
+            val ok = frames(r).any { it.size >= 3 && it[1] == 0x41 && it[2] == 0x00 }
+            return ok to (if (ok) "сырой кадр отправлен, ответ получен: " else "ответа нет: ") + rawText(r)
+        } finally {
+            setup(listOf("ATCAF1", "ATCF000", "ATCM000", "ATAR"))
+        }
+    }
+
     companion object {
+        fun rawText(r: AdapterResponse) = when (r) {
+            is AdapterResponse.Lines -> r.lines.joinToString(" | ")
+            AdapterResponse.NoData -> "NO DATA"
+            is AdapterResponse.Timeout -> "тайм-аут"
+            is AdapterResponse.Error -> r.message
+            is AdapterResponse.Disconnected -> "связь потеряна"
+        }
+
         /** Строки сырого режима «ID b0 b1 …» → байты данных каждого кадра. */
         fun frames(r: AdapterResponse): List<IntArray> = (r as? AdapterResponse.Lines)?.lines.orEmpty().mapNotNull { line ->
             val t = line.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }

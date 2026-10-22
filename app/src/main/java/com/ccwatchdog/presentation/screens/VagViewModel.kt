@@ -55,6 +55,14 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
             }
             rep.results.forEach { save(it) }
             saveAdapterCapabilities(rep.results, opts.tp20)
+            rep.rawCan?.let { (ok, ev) ->
+                dao.upsertCapability(
+                    CapabilityEntity(
+                        "adapter.raw_can", "VIECAR: сырые кадры CAN (ATCAF0), самопроверка 02 01 00",
+                        if (ok) SupportStatus.SUPPORTED.name else SupportStatus.UNSUPPORTED.name, ev, System.currentTimeMillis(),
+                    ),
+                )
+            }
             _ui.value = _ui.value.copy(
                 scanning = false,
                 progress = null,
