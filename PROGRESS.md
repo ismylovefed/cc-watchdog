@@ -11,9 +11,7 @@
 ## Журнал
 
 ### 2026-10-22 — Этап 1: подключение адаптера
-- `obd/elm`: ElmResponseParser (echo, 
-/
-, NUL/управляющие символы, SEARCHING, NO DATA, ?, ошибки шины), ElmChannel (одна очередь, тайм-аут, повторы только при тайм-ауте, отмена, отброс запоздавших данных, Disconnected), ElmAdapterProtocol (безопасная инициализация, документирована в коде).
+- `obd/elm`: ElmResponseParser (echo, CR/LF, NUL/управляющие символы, SEARCHING, NO DATA, ?, ошибки шины), ElmChannel (одна очередь, тайм-аут, повторы только при тайм-ауте, отмена, отброс запоздавших данных, Disconnected), ElmAdapterProtocol (безопасная инициализация, документирована в коде).
 - `obd/transport`: BluetoothSppTransport (secure → insecure RFCOMM), BondedDevices (тип Classic/BLE/Dual).
 - `obd/AdapterSession` в `WatchdogApp`: состояние чек-листа, наблюдение за разрывом, переподключение, отказ BLE-only.
 - `logging/ExchangeLog`: кольцевой буфер, маскировка MAC, экспорт TXT через SAF.
