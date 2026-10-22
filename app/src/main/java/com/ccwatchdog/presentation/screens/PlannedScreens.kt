@@ -16,6 +16,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -60,15 +62,30 @@ fun CodingScreen() {
 }
 
 @Composable
-fun DsgScreen() {
+fun DsgScreen(vm: VagViewModel = androidx.lifecycle.viewmodel.compose.viewModel()) {
+    val modules by vm.modules.collectAsStateWithLifecycle()
+    val tcu = modules.firstOrNull { it.address == 0x02 }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Panel(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Блок коробки DQ200", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                SupportStatusChip(SupportStatus.UNVERIFIED)
+        if (tcu == null) {
+            Panel(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Блок коробки DQ200 (02)", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    SupportStatusChip(SupportStatus.UNVERIFIED)
+                }
+                Text(
+                    "Блок ещё не проверялся. «Диагностика» → «Блоки VAG» → «Сканировать блоки» — идентификация и ошибки коробки (только чтение).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
+        } else {
+            ModuleCard(tcu)
+        }
+        Panel(Modifier.fillMaxWidth()) {
+            Text("Измерения коробки", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Доступность блока через VIECAR не проверена. Если блок не ответит, это может быть ограничением адаптера, а не неисправностью.",
+                "Стандартный OBD-II блока 7E9 (обороты, скорость, температура, дроссель) — на экране «Приборы», вкладка блока 7E9. " +
+                    "Температура масла, передача, сцепления доступны только через специфичные идентификаторы VAG — они не добавляются без документации и проверки.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

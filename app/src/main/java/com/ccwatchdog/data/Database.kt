@@ -212,20 +212,73 @@ interface DiagnosticDao {
     fun observeOperations(): Flow<List<OperationLog>>
 }
 
+/**
+ * Блок VAG по итогам сканирования (ТЗ §7): адрес, протокол, идентификаторы, доступность.
+ * [status] — SupportStatus: SUPPORTED (ответил), UNVERIFIED (не ответил — не значит «нет блока»), ERROR.
+ */
+@Entity(tableName = "vag_module")
+data class VagModuleEntity(
+    @PrimaryKey val address: Int,
+    val name: String,
+    val protocol: String?,
+    val status: String,
+    @ColumnInfo(name = "part_number") val partNumber: String?,
+    @ColumnInfo(name = "sw_version") val swVersion: String?,
+    @ColumnInfo(name = "system_name") val systemName: String?,
+    val identification: String?,
+    /** Коды UDS через «;» (код FTB статус); null — не читались. */
+    val dtcs: String?,
+    val notes: String?,
+    @ColumnInfo(name = "checked_at") val checkedAt: Long,
+    @ColumnInfo(name = "last_ok_at") val lastOkAt: Long?,
+)
+
+/** Реестр фактически проверенных возможностей (ТЗ §0.6, §7). */
+@Entity(tableName = "capability")
+data class CapabilityEntity(
+    @PrimaryKey val id: String,
+    val target: String,
+    val status: String,
+    val evidence: String,
+    @ColumnInfo(name = "checked_at") val checkedAt: Long,
+)
+
+@Dao
+interface VagDao {
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertModule(m: VagModuleEntity)
+
+    @Query("SELECT * FROM vag_module WHERE address = :address")
+    suspend fun module(address: Int): VagModuleEntity?
+
+    @Query("SELECT * FROM vag_module ORDER BY address")
+    fun observeModules(): Flow<List<VagModuleEntity>>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertCapability(c: CapabilityEntity)
+
+    @Query("SELECT * FROM capability ORDER BY id")
+    fun observeCapabilities(): Flow<List<CapabilityEntity>>
+}
+
 @Database(
-    entities = [RecordingSession::class, TelemetrySample::class, DtcSnapshot::class, DtcEntry::class, DtcNote::class, OperationLog::class],
-    version = 2,
+    entities = [
+        RecordingSession::class, TelemetrySample::class, DtcSnapshot::class, DtcEntry::class, DtcNote::class, OperationLog::class,
+        VagModuleEntity::class, CapabilityEntity::class,
+    ],
+    version = 3,
     exportSchema = true,
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 abstract class WatchdogDatabase : RoomDatabase() {
     abstract fun telemetry(): TelemetryDao
     abstract fun diagnostics(): DiagnosticDao
+    abstract fun vag(): VagDao
 
     companion object {
         const val NAME = "watchdog.db"
 
-        /** Ручные миграции (ТЗ §14). 1→2 — автоматическая: только новые таблицы диагностики. */
+        /** Ручные миграции (ТЗ §14). 1→2, 2→3 — автоматические: только новые таблицы. */
         val MIGRATIONS = emptyArray<androidx.room.migration.Migration>()
 
         fun create(context: Context): WatchdogDatabase =

@@ -36,7 +36,18 @@ class MigrationTest {
         }
     }
 
+    @Test fun v2ToV3AddsVagTables() {
+        helper.createDatabase(DB3, 2).close()
+        helper.runMigrationsAndValidate(DB3, 3, true, *WatchdogDatabase.MIGRATIONS).use { db ->
+            db.query("SELECT COUNT(*) FROM vag_module").use { c ->
+                c.moveToFirst()
+                assertEquals(0, c.getInt(0))
+            }
+        }
+    }
+
     private companion object {
+        const val DB3 = "migration-test-3"
         const val DB = "migration-test"
     }
 }
