@@ -91,7 +91,7 @@ fun GaugeTile(
         }
         StatusChip(chipText, chipColor)
         Text(
-            "PID ${def.hex}" + (ecuLabel?.let { " · $it" } ?: ""),
+            def.source + (ecuLabel?.takeIf { def.canId == null }?.let { " · $it" } ?: ""),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

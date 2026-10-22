@@ -5,7 +5,9 @@ import android.content.Context
 import com.ccwatchdog.can.CanBusMonitor
 import com.ccwatchdog.data.DashboardStore
 import com.ccwatchdog.data.EventRecorder
+import com.ccwatchdog.obd.protocol.CanPids
 import com.ccwatchdog.obd.protocol.DtcList
+import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.DtcReader
 import com.ccwatchdog.data.Recorder
 import com.ccwatchdog.data.RecordingService
@@ -39,6 +41,8 @@ class WatchdogApp : Application() {
         liveData.start()
         // Новые блоки после обнаружения получают свой экран приборов.
         appScope.launch { liveData.state.map { it.discovery }.distinctUntilChanged().collect { dashboards.ensureForDiscovery(it) } }
+        // Когда шина CAN впервые открыта — экран с её подтверждёнными сигналами.
+        appScope.launch { canBus.state.map { it.open }.distinctUntilChanged().collect { if (it) dashboards.ensureCanPage() } }
         appScope.launch {
             runCatching { recorder.recoverInterrupted() }
         }
@@ -94,7 +98,11 @@ class WatchdogApp : Application() {
     }
 
     /** Пассивное чтение шины CAN через USB Robotell (только приём). */
-    val canBus by lazy { CanBusMonitor(this, appScope, exchangeLog) }
+    val canBus by lazy {
+        CanBusMonitor(this, appScope, exchangeLog) { pid, value, at, raw ->
+            liveData.external(ReadKey(CanPids.CAN_ECU, pid), value, at, raw)
+        }
+    }
 
     val dashboards by lazy { DashboardStore(getSharedPreferences("dashboards", Context.MODE_PRIVATE)) }
 }

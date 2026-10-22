@@ -99,7 +99,16 @@ fun CanBusSection() {
                     "${st.device} · байт получено: ${st.bytesIn} · кадров: ${st.frames} · ID: ${st.ids.size}" + if (st.badChecksum > 0) " · битых: ${st.badChecksum}" else "",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                val nowMs = System.currentTimeMillis()
+                val stalledFor = st.lastByteAtMillis?.let { nowMs - it }
                 when {
+                    stalledFor != null && stalledFor > com.ccwatchdog.can.CanBusMonitor.STALL_MS ->
+                        Text(
+                            "Поток прекратился ${stalledFor / 1000} с назад. Скорее всего, адаптер забрало другое приложение (VAGLauncher): " +
+                                "отключите в нём USB-адаптер, затем «Отключить» и «Слушать».",
+                            color = c.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     st.bytesIn == 0L -> Text("Из адаптера пока не пришло ни одного байта.", color = c.unverified, style = MaterialTheme.typography.bodyMedium)
                     st.frames == 0L -> Text("Байты идут, но кадры Robotell не распознаны — формат другой. Запишите дамп: в нём будут сырые байты.", color = c.unverified, style = MaterialTheme.typography.bodyMedium)
                 }

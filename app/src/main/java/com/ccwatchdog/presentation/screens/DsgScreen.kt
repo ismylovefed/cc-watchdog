@@ -109,6 +109,8 @@ fun DsgScreen(vm: EventsViewModel = viewModel(), vag: VagViewModel = viewModel()
             }
         }
 
+        SelectorPanel(app)
+
         val tcu = modules.firstOrNull { it.address == 0x02 }
         Panel(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -226,4 +228,46 @@ private fun EventSheet(id: Long, vm: EventsViewModel, onDismiss: () -> Unit) {
         )
     }
     LaunchedEffect(Unit) { refresh++ }
+}
+
+/** Селектор и тормоз с шины CAN (подтверждены записями владельца 23.10.2026). */
+@Composable
+private fun SelectorPanel(app: WatchdogApp) {
+    val live by app.liveData.state.collectAsStateWithLifecycle()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(500)
+        }
+    }
+    val c = LocalStatusColors.current
+    val sel = live.readings[com.ccwatchdog.obd.protocol.ReadKey(com.ccwatchdog.obd.protocol.CanPids.CAN_ECU, com.ccwatchdog.obd.protocol.CanPids.SELECTOR)]
+    val brake = live.readings[com.ccwatchdog.obd.protocol.ReadKey(com.ccwatchdog.obd.protocol.CanPids.CAN_ECU, com.ccwatchdog.obd.protocol.CanPids.BRAKE)]
+    Panel(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("Селектор", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    sel?.takeIf { it.isFresh(now) }?.value?.let { com.ccwatchdog.obd.protocol.CanPids.selectorText(it) } ?: "—",
+                    style = MaterialTheme.typography.displayMedium,
+                    color = if (sel?.isFresh(now) == true) c.live else MaterialTheme.colorScheme.outline,
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Тормоз", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    brake?.takeIf { it.isFresh(now) }?.value?.let { if (it > 0) "нажат" else "отпущен" } ?: "—",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = if (brake?.isFresh(now) == true) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline,
+                )
+            }
+        }
+        Text(
+            if (sel?.isFresh(now) == true) "Источник: шина CAN (Robotell) · D и S не различаются"
+            else "Нет данных с шины CAN: «Связь» → «Шина CAN (USB)» → «Слушать».",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }

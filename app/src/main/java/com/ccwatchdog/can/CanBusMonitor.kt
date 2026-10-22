@@ -53,6 +53,8 @@ data class CanBusState(
     val bytesIn: Long = 0,
     /** Последние полученные байты в hex. */
     val rawPreview: String? = null,
+    /** Время последнего полученного байта — для предупреждения «поток прекратился». */
+    val lastByteAtMillis: Long? = null,
 )
 
 /**
@@ -62,7 +64,15 @@ data class CanBusState(
  * Скорость шины — та, что уже установлена в адаптере (VAGLauncher). Порт: 115200 бод (по умолчанию у Robotell).
  * Адаптер одновременно может использовать только одно приложение.
  */
-class CanBusMonitor(private val context: Context, private val scope: CoroutineScope, private val log: ExchangeLog) {
+class CanBusMonitor(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val log: ExchangeLog,
+    /** Подтверждённые сигналы (псевдо-PID, значение, время, кадр) — не чаще 4 раз в секунду на сигнал. */
+    private val onSignal: (Int, Double, Long, String) -> Unit = { _, _, _, _ -> },
+) {
+    private val signals = CanSignals()
+    private val lastSignalAt = HashMap<Int, Long>()
     private val usb = context.getSystemService(UsbManager::class.java)
     private val _state = MutableStateFlow(CanBusState())
     val state: StateFlow<CanBusState> = _state
@@ -76,6 +86,7 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
     /** Номер текущей записи: таймер завершает только «свою» запись, а не следующую. */
     private var captureToken = 0
     private var bytesIn = 0L
+    private var lastByteAt: Long? = null
     private val recent = ArrayDeque<Int>()
 
     fun devices(): List<UsbDeviceInfo> {
@@ -147,6 +158,15 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
                 val frames = decoder.feed(buf, n)
                 total += frames.size
                 frames.forEach { account(it) }
+                for (fr in frames) {
+                    for ((pid, v) in signals.decode(fr)) {
+                        val last = lastSignalAt[pid] ?: 0L
+                        if (fr.atMillis - last >= SIGNAL_MS) {
+                            lastSignalAt[pid] = fr.atMillis
+                            onSignal(pid, v, fr.atMillis, "${fr.idHex} ${fr.dataHex}")
+                        }
+                    }
+                }
                 val now = System.currentTimeMillis()
                 if (now - lastPublish > 300) {
                     lastPublish = now
@@ -185,6 +205,7 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
     @Synchronized
     private fun rawIn(buf: ByteArray, n: Int) {
         bytesIn += n
+        lastByteAt = System.currentTimeMillis()
         for (i in 0 until n) {
             recent.addLast(buf[i].toInt() and 0xFF)
             if (recent.size > 48) recent.removeFirst()
@@ -216,6 +237,7 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
             it.copy(
                 frames = total, badChecksum = bad, ids = list, captureFrames = capture?.size ?: it.captureFrames,
                 bytesIn = bytesIn, rawPreview = recent.joinToString(" ") { b -> "%02X".format(b) }.ifEmpty { null },
+                lastByteAtMillis = lastByteAt,
             )
         }
         if (capture != null && now >= captureUntil) finishCapture()
@@ -255,6 +277,12 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
 
     companion object {
         private const val ACTION_PERMISSION = "com.ccwatchdog.USB_PERMISSION"
+
+        /** Минимальный интервал выдачи одного сигнала в приборы и запись. */
+        const val SIGNAL_MS = 250L
+
+        /** Нет байт дольше этого — поток считается остановленным (адаптер забрало другое приложение?). */
+        const val STALL_MS = 3_000L
 
         /** 0x65F на шине комфорта PQ передаёт VIN по частям — в экспорт не попадает (ТЗ §14). */
         val REDACTED_IDS = setOf(0x65F)
