@@ -14,6 +14,8 @@ data class PidDef(
     val text: ((Double) -> String)? = null,
     /** Сигнал шины CAN (не OBD-запрос): CAN ID источника. */
     val canId: String? = null,
+    /** false — расшифровка только по документации, на этой машине не сверена (показывается «не подтверждено»). */
+    val verified: Boolean = true,
 ) {
     val hex: String get() = "%02X".format(pid)
 
@@ -86,9 +88,7 @@ object Pids {
         0x3C to "(256A+B)/10-40", 0x42 to "(256A+B)/1000", 0x43 to "(256A+B)*100/255", 0x44 to "(256A+B)*2/65536",
         0x45 to "A*100/255", 0x46 to "A-40", 0x47 to "A*100/255", 0x49 to "A*100/255", 0x4A to "A*100/255",
         0x4C to "A*100/255", 0x5C to "A-40",
-        CanPids.RPM to "CAN 35B: (б1 + б2·256) / 4", CanPids.SPEED to "CAN 351: (б1 + б2·256) / 200",
-        CanPids.SELECTOR to "CAN 2C1 б4.7, 351 б0.1, 35B б6.2 → 0 P, 1 R, 2 N, 3 D", CanPids.BRAKE to "CAN 35B б4 биты 0–1",
-    )
+    ) + CanPids.FORMULAS
 
     /**
      * Диапазоны шкал для циферблата/полосы — только для отображения, НЕ пределы безопасности.
@@ -101,8 +101,7 @@ object Pids {
         0x33 to 60.0..110.0, 0x34 to 0.5..1.5, 0x3C to 0.0..1000.0, 0x42 to 10.0..16.0, 0x43 to 0.0..100.0,
         0x44 to 0.5..1.5, 0x45 to 0.0..100.0, 0x46 to -30.0..50.0, 0x47 to 0.0..100.0, 0x49 to 0.0..100.0,
         0x4A to 0.0..100.0, 0x4C to 0.0..100.0, 0x5C to 0.0..150.0,
-        CanPids.RPM to 0.0..7000.0, CanPids.SPEED to 0.0..260.0,
-    )
+    ) + CanPids.RANGES
 
     /** Параметры, показываемые по умолчанию (если ЭБУ их поддерживает). */
     val DEFAULT_SELECTION = setOf(0x0C, 0x0D, 0x05, 0x0F, 0x04, 0x11, 0x0B, 0x5C)

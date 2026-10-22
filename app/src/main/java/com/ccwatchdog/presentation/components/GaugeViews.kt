@@ -59,7 +59,7 @@ fun GaugeTile(
         else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
     }
     val valueText = r?.value?.let { def.format(it) } ?: "—"
-    val (chipText, chipColor) = statusChip(r, fresh, now)
+    val (chipText, chipColor) = statusChip(r, fresh, now, def.verified)
 
     Column(
         Modifier
@@ -91,7 +91,8 @@ fun GaugeTile(
         }
         StatusChip(chipText, chipColor)
         Text(
-            def.source + (ecuLabel?.takeIf { def.canId == null }?.let { " · $it" } ?: ""),
+            def.source + (ecuLabel?.takeIf { def.canId == null }?.let { " · $it" } ?: "") +
+                if (!def.verified) " · по документации, не сверено" else "",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -99,10 +100,11 @@ fun GaugeTile(
 }
 
 @Composable
-private fun statusChip(r: Reading?, fresh: Boolean, now: Long): Pair<String, Color> {
+private fun statusChip(r: Reading?, fresh: Boolean, now: Long, verified: Boolean): Pair<String, Color> {
     val c = LocalStatusColors.current
     return when {
         r == null -> "Нет данных" to c.unsupported
+        fresh && !verified -> "Не подтверждено" to c.unverified
         fresh -> "Свежее" to c.ok
         r.status == ReadingStatus.OK || r.status == ReadingStatus.TIMEOUT && r.value != null ->
             "Устарело · ${((now - (r.valueAtMillis ?: now)) / 1000).coerceAtLeast(0)} с" to c.unsupported

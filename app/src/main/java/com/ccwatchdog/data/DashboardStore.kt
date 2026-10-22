@@ -64,20 +64,19 @@ class DashboardStore(private val prefs: SharedPreferences) {
 
     /** Экран «Шина CAN» с подтверждёнными сигналами — один раз (удалённый не возвращается). */
     fun ensureCanPage() {
-        if (prefs.getBoolean(KEY_CAN_PAGE, false)) return
-        prefs.edit().putBoolean(KEY_CAN_PAGE, true).apply()
-        if (_pages.value.any { it.ecu == CanPids.CAN_ECU }) return
-        save(
-            _pages.value + DashPage(
-                UUID.randomUUID().toString(), "Шина CAN", CanPids.CAN_ECU,
-                listOf(
-                    GaugeConf(CanPids.CAN_ECU, CanPids.RPM, GaugeStyle.DIAL),
-                    GaugeConf(CanPids.CAN_ECU, CanPids.SPEED, GaugeStyle.DIAL),
-                    GaugeConf(CanPids.CAN_ECU, CanPids.SELECTOR, GaugeStyle.NUMBER),
-                    GaugeConf(CanPids.CAN_ECU, CanPids.BRAKE, GaugeStyle.NUMBER),
-                ),
-            ),
-        )
+        if (!prefs.getBoolean(KEY_CAN_PAGE, false)) {
+            prefs.edit().putBoolean(KEY_CAN_PAGE, true).apply()
+            if (_pages.value.none { it.ecu == CanPids.CAN_ECU }) {
+                save(_pages.value + DashPage(UUID.randomUUID().toString(), "Шина CAN", CanPids.CAN_ECU, emptyList()))
+            }
+        }
+        // v2: сигналы из K-матрицы ICAN — дописываются в уже созданный экран один раз.
+        if (!prefs.getBoolean(KEY_CAN_PAGE_V2, false)) {
+            prefs.edit().putBoolean(KEY_CAN_PAGE_V2, true).apply()
+            val page = _pages.value.firstOrNull { it.ecu == CanPids.CAN_ECU } ?: return
+            val have = page.gauges.map { it.pid }.toSet()
+            update(page.copy(gauges = page.gauges + CAN_DEFAULT.filter { it.pid !in have }))
+        }
     }
 
     private fun save(pages: List<DashPage>) {
@@ -91,6 +90,17 @@ class DashboardStore(private val prefs: SharedPreferences) {
         private const val KEY_PAGES = "pages"
         private const val KEY_KNOWN = "known_ecus"
         private const val KEY_CAN_PAGE = "can_page_added"
+        private const val KEY_CAN_PAGE_V2 = "can_page_v2"
+
+        private val CAN_DEFAULT = listOf(
+            CanPids.RPM to GaugeStyle.DIAL, CanPids.SPEED to GaugeStyle.DIAL,
+            CanPids.SELECTOR to GaugeStyle.NUMBER, CanPids.BRAKE to GaugeStyle.NUMBER,
+            CanPids.COOLANT to GaugeStyle.BAR, CanPids.OIL to GaugeStyle.BAR,
+            CanPids.BOOST to GaugeStyle.TREND, CanPids.VOLTAGE to GaugeStyle.NUMBER,
+            CanPids.OUTSIDE to GaugeStyle.NUMBER, CanPids.FUEL to GaugeStyle.BAR,
+            CanPids.ODOMETER to GaugeStyle.NUMBER, CanPids.DOORS to GaugeStyle.NUMBER,
+            CanPids.LIGHTS to GaugeStyle.NUMBER, CanPids.STEERING to GaugeStyle.NUMBER,
+        ).map { (pid, st) -> GaugeConf(CanPids.CAN_ECU, pid, st) }
 
         private val DEFAULT_STYLES = mapOf(
             0x0C to GaugeStyle.DIAL, 0x0D to GaugeStyle.DIAL, 0x05 to GaugeStyle.BAR,
