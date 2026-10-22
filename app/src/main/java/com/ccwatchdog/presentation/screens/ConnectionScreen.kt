@@ -6,25 +6,40 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BluetoothSearching
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -33,18 +48,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ccwatchdog.logging.ExchangeLog
+import com.ccwatchdog.logging.LogEntry
+import com.ccwatchdog.logging.LogKind
+import com.ccwatchdog.obd.Check
+import com.ccwatchdog.obd.Phase
+import com.ccwatchdog.obd.SessionState
+import com.ccwatchdog.obd.transport.AdapterDevice
 import com.ccwatchdog.obd.transport.BluetoothPermissions
+import com.ccwatchdog.obd.transport.TransportKind
 import com.ccwatchdog.presentation.components.EmptyState
 import com.ccwatchdog.presentation.components.Panel
 import com.ccwatchdog.presentation.components.StatusChip
 import com.ccwatchdog.presentation.theme.LocalStatusColors
-
-private enum class Check { OK, FAIL, PENDING }
-
-private data class CheckRow(val title: String, val value: String, val check: Check)
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private data class BtSnapshot(val hasAdapter: Boolean, val enabled: Boolean, val permissionsGranted: Boolean)
 
@@ -59,7 +85,7 @@ private fun readSnapshot(context: Context): BtSnapshot {
 }
 
 @Composable
-fun ConnectionScreen() {
+fun ConnectionScreen(vm: ConnectionViewModel = viewModel()) {
     val context = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -67,81 +93,259 @@ fun ConnectionScreen() {
         onPauseOrDispose { }
     }
     val snap = remember(refresh) { readSnapshot(context) }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
+    LaunchedEffect(refresh) { vm.refreshDevices() }
 
-    val rows = listOf(
-        CheckRow("Bluetooth-модуль", if (snap.hasAdapter) "есть" else "не найден", if (snap.hasAdapter) Check.OK else Check.FAIL),
-        CheckRow("Bluetooth включён", if (snap.enabled) "да" else "нет", if (snap.enabled) Check.OK else Check.FAIL),
-        CheckRow("Разрешения", if (snap.permissionsGranted) "выданы" else "не выданы", if (snap.permissionsGranted) Check.OK else Check.FAIL),
-        CheckRow("Адаптер VIECAR", "не выбран", Check.PENDING),
-        CheckRow("Транспорт и адрес", "не определены", Check.PENDING),
-        CheckRow("Соединение", "нет", Check.PENDING),
-        CheckRow("Инициализация адаптера", "не выполнялась", Check.PENDING),
-        CheckRow("Безопасная тест-команда", "не выполнялась", Check.PENDING),
-        CheckRow("Протокол автомобиля", "не определён", Check.PENDING),
-        CheckRow("Ответ ЭБУ", "не получен", Check.PENDING),
-        CheckRow("Последняя ошибка", "нет", Check.PENDING),
-    )
+    val session by vm.session.collectAsStateWithLifecycle()
+    val devices by vm.devices.collectAsStateWithLifecycle()
+    val selected by vm.selected.collectAsStateWithLifecycle()
+    val log by vm.log.collectAsStateWithLifecycle()
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) {
+            val ok = vm.exportTo(uri)
+            Toast.makeText(context, if (ok) "Журнал сохранён" else "Не удалось сохранить журнал", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val openBtSettings = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+
+    val adapterPanel: @Composable (Modifier) -> Unit = { m ->
+        AdapterPanel(
+            snap = snap,
+            session = session,
+            devices = devices,
+            selected = selected,
+            onSelect = vm::select,
+            onConnect = vm::connect,
+            onDisconnect = vm::disconnect,
+            onGrant = { permissionLauncher.launch(BluetoothPermissions.required(Build.VERSION.SDK_INT).toTypedArray()) },
+            onBtSettings = openBtSettings,
+            modifier = m,
+        )
+    }
+    val checklist: @Composable (Modifier) -> Unit = { m -> Checklist(snap, session, devices.firstOrNull { it.address == selected }, m) }
+    val logPanel: @Composable (Modifier) -> Unit = { m ->
+        LogPanel(
+            entries = log,
+            onExport = {
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+                exportLauncher.launch("ccwatchdog-connection-$stamp.txt")
+            },
+            onClear = vm::clearLog,
+            modifier = m,
+        )
+    }
 
     BoxWithConstraints {
-        val wide = maxWidth >= 840.dp
-        val checklist: @Composable (Modifier) -> Unit = { m ->
-            Panel(m) {
-                Text("Проверка связи", style = MaterialTheme.typography.titleLarge)
-                rows.forEachIndexed { i, r ->
-                    if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    CheckLine(r)
+        if (maxWidth >= 840.dp) {
+            Row(Modifier.fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(
+                    Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    adapterPanel(Modifier.fillMaxWidth())
+                    checklist(Modifier.fillMaxWidth())
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
-                    if (!snap.permissionsGranted) {
-                        Button(
-                            onClick = { permissionLauncher.launch(BluetoothPermissions.required(Build.VERSION.SDK_INT).toTypedArray()) },
-                            modifier = Modifier.heightIn(min = 56.dp),
-                        ) { Text("Выдать разрешения") }
-                    }
-                    if (snap.hasAdapter && !snap.enabled) {
-                        OutlinedButton(
-                            onClick = { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
-                            modifier = Modifier.heightIn(min = 56.dp),
-                        ) { Text("Настройки Bluetooth") }
-                    }
-                }
-            }
-        }
-        val log: @Composable (Modifier) -> Unit = { m ->
-            Panel(m) {
-                Text("Журнал обмена", style = MaterialTheme.typography.titleLarge)
-                EmptyState(
-                    Icons.Outlined.Terminal,
-                    "Журнал пуст",
-                    "Выбор адаптера и обмен командами появятся на этапе 1. До проверки на Teyes поддержка VIECAR не заявляется.",
-                )
-            }
-        }
-        if (wide) {
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-                checklist(Modifier.weight(1f))
-                log(Modifier.weight(1f))
+                logPanel(Modifier.weight(1f).fillMaxHeight())
             }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                adapterPanel(Modifier.fillMaxWidth())
                 checklist(Modifier.fillMaxWidth())
-                log(Modifier.fillMaxWidth())
+                logPanel(Modifier.fillMaxWidth().height(420.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdapterPanel(
+    snap: BtSnapshot,
+    session: SessionState,
+    devices: List<AdapterDevice>,
+    selected: String?,
+    onSelect: (String) -> Unit,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
+    onGrant: () -> Unit,
+    onBtSettings: () -> Unit,
+    modifier: Modifier,
+) {
+    Panel(modifier) {
+        Text("Адаптер", style = MaterialTheme.typography.titleLarge)
+        when {
+            !snap.permissionsGranted -> {
+                Hint("Чтобы увидеть сопряжённые устройства, выдайте разрешения Bluetooth.")
+                Button(onClick = onGrant, modifier = Modifier.heightIn(min = 56.dp)) { Text("Выдать разрешения") }
+            }
+            !snap.enabled -> {
+                Hint("Bluetooth выключен.")
+                OutlinedButton(onClick = onBtSettings, modifier = Modifier.heightIn(min = 56.dp)) { Text("Настройки Bluetooth") }
+            }
+            devices.isEmpty() -> {
+                EmptyState(
+                    Icons.Outlined.BluetoothSearching,
+                    "Нет сопряжённых устройств",
+                    "Выполните сопряжение VIECAR в системных настройках Bluetooth и вернитесь сюда.",
+                )
+                OutlinedButton(onClick = onBtSettings, modifier = Modifier.heightIn(min = 56.dp)) { Text("Настройки Bluetooth") }
+            }
+            else -> {
+                val busy = session.phase == Phase.CONNECTING || session.phase == Phase.INITIALIZING
+                Column {
+                    devices.forEachIndexed { i, d ->
+                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        DeviceRow(d, d.address == selected, enabled = !busy && !session.isLinkUp) { onSelect(d.address) }
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val active = busy || session.isLinkUp
+                    if (!active) {
+                        Button(onClick = onConnect, enabled = selected != null, modifier = Modifier.heightIn(min = 56.dp)) {
+                            Text(if (session.phase == Phase.FAILED) "Подключить снова" else "Подключить")
+                        }
+                    } else {
+                        Button(onClick = onDisconnect, modifier = Modifier.heightIn(min = 56.dp)) { Text("Отключить") }
+                        if (!busy) {
+                            OutlinedButton(onClick = onConnect, modifier = Modifier.heightIn(min = 56.dp)) { Text("Переподключить") }
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CheckLine(row: CheckRow) {
-    val c = LocalStatusColors.current
-    val color: Color = when (row.check) {
-        Check.OK -> c.ok
-        Check.FAIL -> c.error
-        Check.PENDING -> c.unsupported
+private fun DeviceRow(d: AdapterDevice, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = enabled, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+            enabled = enabled,
+            colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary),
+        )
+        Column(Modifier.weight(1f)) {
+            Text(d.name ?: "Без имени", style = MaterialTheme.typography.bodyLarge)
+            Text(ExchangeLog.maskAddress(d.address), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        StatusChip(kindLabel(d.kind), LocalStatusColors.current.unverified)
     }
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(row.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        StatusChip(row.value, color)
+}
+
+private fun kindLabel(k: TransportKind) = when (k) {
+    TransportKind.CLASSIC_SPP -> "Classic"
+    TransportKind.BLE -> "BLE"
+    TransportKind.DUAL -> "Classic + BLE"
+    TransportKind.UNKNOWN -> "тип неизвестен"
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+private data class Row3(val title: String, val value: String, val color: Color)
+
+@Composable
+private fun Checklist(snap: BtSnapshot, s: SessionState, selectedDevice: AdapterDevice?, modifier: Modifier) {
+    val c = LocalStatusColors.current
+    fun bool(ok: Boolean, yes: String, no: String) = if (ok) yes to c.ok else no to c.error
+    fun check(v: Check, okText: String = "да") = when (v) {
+        Check.NOT_RUN -> "не выполнялось" to c.unsupported
+        Check.RUNNING -> "выполняется…" to c.unverified
+        Check.OK -> okText to c.ok
+        Check.FAIL -> "нет" to c.error
+    }
+    val device = s.device ?: selectedDevice
+    val rows = buildList {
+        bool(snap.hasAdapter, "есть", "не найден").let { add(Row3("Bluetooth-модуль", it.first, it.second)) }
+        bool(snap.enabled, "да", "нет").let { add(Row3("Bluetooth включён", it.first, it.second)) }
+        bool(snap.permissionsGranted, "выданы", "не выданы").let { add(Row3("Разрешения", it.first, it.second)) }
+        add(Row3("Устройство", device?.name ?: "не выбрано", if (device != null) c.ok else c.unsupported))
+        add(Row3("Транспорт и адрес", device?.let { "${kindLabel(it.kind)} · ${ExchangeLog.maskAddress(it.address)}" } ?: "не определены", c.unverified))
+        check(s.socket, "открыт").let { add(Row3("Соединение (сокет)", it.first, it.second)) }
+        check(s.init, s.adapterId ?: "да").let { add(Row3("Инициализация адаптера", it.first, it.second)) }
+        check(s.testCommand, "ответ получен").let { add(Row3("Тест-команда ATI", it.first, it.second)) }
+        check(s.protocolCheck, s.protocol ?: "да").let { add(Row3("Протокол автомобиля", it.first, it.second)) }
+        check(s.ecu, "отвечает").let { add(Row3("Ответ ЭБУ (0100)", it.first, it.second)) }
+        add(Row3("Напряжение (ATRV)", s.voltage ?: "—", if (s.voltage != null) c.unverified else c.unsupported))
+    }
+    Panel(modifier) {
+        Text("Проверка связи", style = MaterialTheme.typography.titleLarge)
+        rows.forEachIndexed { i, r ->
+            if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(r.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(0.45f))
+                Box(Modifier.weight(0.55f), contentAlignment = Alignment.CenterEnd) { StatusChip(r.value, r.color) }
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Text("Последняя ошибка", style = MaterialTheme.typography.bodyLarge)
+        if (s.lastError == null) {
+            Hint("нет")
+        } else {
+            val t = s.lastErrorAtMillis?.let { SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(it)) } ?: ""
+            Text("$t  ${s.lastError}", style = MaterialTheme.typography.bodyMedium, color = c.error)
+        }
+        if (s.phase == Phase.NO_ECU) {
+            Hint("Адаптер отвечает, но ЭБУ — нет. Проверьте, что зажигание включено. Отсутствие ответа не означает неисправность.")
+        }
+    }
+}
+
+@Composable
+fun PhaseChip(phase: Phase, compact: Boolean = false) {
+    val c = LocalStatusColors.current
+    val (text, color) = when (phase) {
+        Phase.IDLE -> (if (compact) "Нет связи" else "Адаптер не подключён") to c.unsupported
+        Phase.CONNECTING -> "Подключение…" to c.unverified
+        Phase.INITIALIZING -> "Инициализация…" to c.unverified
+        Phase.READY -> (if (compact) "ЭБУ на связи" else "Адаптер и ЭБУ на связи") to c.ok
+        Phase.NO_ECU -> (if (compact) "Нет ответа ЭБУ" else "Адаптер на связи, ЭБУ молчит") to c.live
+        Phase.FAILED -> (if (compact) "Ошибка связи" else "Ошибка подключения") to c.error
+    }
+    StatusChip(text, color)
+}
+
+@Composable
+private fun LogPanel(entries: List<LogEntry>, onExport: () -> Unit, onClear: () -> Unit, modifier: Modifier) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(entries.size) { if (entries.isNotEmpty()) listState.scrollToItem(entries.lastIndex) }
+    Panel(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Журнал обмена", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = onClear, enabled = entries.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) { Text("Очистить") }
+            TextButton(onClick = onExport, enabled = entries.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) { Text("Экспорт") }
+        }
+        if (entries.isEmpty()) {
+            EmptyState(Icons.Outlined.Terminal, "Журнал пуст", "Здесь будут команды, ответы адаптера и ошибки соединения.")
+        } else {
+            val c = LocalStatusColors.current
+            val fmt = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
+            LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f)) {
+                items(entries) { e ->
+                    val color = when (e.kind) {
+                        LogKind.TX -> c.live
+                        LogKind.RX -> MaterialTheme.colorScheme.onSurface
+                        LogKind.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+                        LogKind.ERROR -> c.error
+                    }
+                    Text(
+                        "${fmt.format(Date(e.atMillis))} ${e.kind.name.padEnd(5)} ${e.text}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = color,
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                }
+            }
+        }
     }
 }

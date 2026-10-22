@@ -52,7 +52,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import com.ccwatchdog.presentation.components.StatusChip
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ccwatchdog.WatchdogApp
+import com.ccwatchdog.presentation.screens.PhaseChip
 import com.ccwatchdog.presentation.screens.CodingScreen
 import com.ccwatchdog.presentation.screens.ConnectionScreen
 import com.ccwatchdog.presentation.screens.DiagnosticsScreen
@@ -61,7 +64,6 @@ import com.ccwatchdog.presentation.screens.GaugesScreen
 import com.ccwatchdog.presentation.screens.HomeScreen
 import com.ccwatchdog.presentation.screens.SettingsScreen
 import com.ccwatchdog.presentation.screens.TripsScreen
-import com.ccwatchdog.presentation.theme.LocalStatusColors
 
 enum class Destination(val title: String, val icon: ImageVector, val onPhoneBar: Boolean) {
     Home("Главная", Icons.Outlined.Home, true),
@@ -193,8 +195,9 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
-            // Транспорт ещё не реализован (этап 1) — состояние всегда честное «не подключён».
-            StatusChip(if (compact) "Нет связи" else "Адаптер не подключён", LocalStatusColors.current.unsupported)
+            val app = LocalContext.current.applicationContext as WatchdogApp
+            val session by app.session.state.collectAsStateWithLifecycle()
+            PhaseChip(session.phase, compact)
         }
         Crossfade(targetState = current, animationSpec = tween(150), label = "screen") { d ->
             Box(Modifier.fillMaxSize()) {

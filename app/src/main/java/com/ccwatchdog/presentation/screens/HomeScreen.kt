@@ -14,12 +14,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ccwatchdog.WatchdogApp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.ccwatchdog.presentation.components.EmptyState
 import com.ccwatchdog.presentation.components.Panel
-import com.ccwatchdog.presentation.components.StatusChip
-import com.ccwatchdog.presentation.theme.LocalStatusColors
 
 @Composable
 fun HomeScreen(onOpenConnection: () -> Unit) {
@@ -53,10 +55,16 @@ fun HomeScreen(onOpenConnection: () -> Unit) {
 @Composable
 private fun AdapterPanel(onOpenConnection: () -> Unit, modifier: Modifier) {
     Panel(modifier) {
+        val app = LocalContext.current.applicationContext as WatchdogApp
+        val session by app.session.state.collectAsStateWithLifecycle()
         Text("Адаптер", style = MaterialTheme.typography.titleLarge)
-        StatusChip("Не подключён", LocalStatusColors.current.unsupported)
+        PhaseChip(session.phase)
         Text(
-            "VIECAR ещё не проверялся с этим приложением. Модель и тип связи (Bluetooth Classic или BLE) пока неизвестны.",
+            when {
+                session.device != null && session.adapterId != null -> "${session.device?.name ?: "Адаптер"} · ${session.adapterId}"
+                session.device != null -> session.device?.name ?: "Адаптер без имени"
+                else -> "VIECAR ещё не проверялся с этим приложением. Модель и тип связи (Bluetooth Classic или BLE) пока неизвестны."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -73,7 +81,9 @@ private fun VehiclePanel(modifier: Modifier) {
         InfoLine("Модель", "Volkswagen Passat CC, 2013")
         InfoLine("Двигатель", "1.8 TSI CDAB · Stage 1")
         InfoLine("Коробка", "DSG DQ200, 7 ступеней")
-        InfoLine("Протокол OBD", "не определён")
+        val app = LocalContext.current.applicationContext as WatchdogApp
+        val session by app.session.state.collectAsStateWithLifecycle()
+        InfoLine("Протокол OBD", session.protocol ?: "не определён")
     }
 }
 

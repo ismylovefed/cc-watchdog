@@ -12,8 +12,8 @@ interface ObdTransport {
     fun incoming(): Flow<ByteArray>
 }
 
-/** Тип транспорта VIECAR пока не подтверждён (ТЗ §19.2). */
-enum class TransportKind { CLASSIC_SPP, BLE, UNKNOWN }
+/** Тип транспорта VIECAR пока не подтверждён (ТЗ §19.2). Определяется по типу сопряжённого устройства. */
+enum class TransportKind { CLASSIC_SPP, BLE, DUAL, UNKNOWN }
 
 data class AdapterDevice(
     val name: String?,
