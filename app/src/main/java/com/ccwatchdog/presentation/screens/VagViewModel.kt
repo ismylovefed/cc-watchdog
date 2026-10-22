@@ -23,7 +23,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class VagUi(val scanning: Boolean = false, val progress: String? = null, val error: String? = null, val readDtc: Boolean = true, val tp20: Boolean = true)
+// TP2.0 через VIECAR не работает (проверено 2026-10-22, 5 тестов) — по умолчанию выключено.
+data class VagUi(val scanning: Boolean = false, val progress: String? = null, val error: String? = null, val readDtc: Boolean = true, val tp20: Boolean = false)
 
 class VagViewModel(app: Application) : AndroidViewModel(app) {
     private val wa = app as WatchdogApp
