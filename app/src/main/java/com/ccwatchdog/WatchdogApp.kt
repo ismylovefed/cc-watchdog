@@ -2,6 +2,7 @@ package com.ccwatchdog
 
 import android.app.Application
 import android.content.Context
+import com.ccwatchdog.can.CanBusMonitor
 import com.ccwatchdog.data.DashboardStore
 import com.ccwatchdog.data.EventRecorder
 import com.ccwatchdog.obd.protocol.DtcList
@@ -91,6 +92,9 @@ class WatchdogApp : Application() {
         val profile = runCatching { PollProfile.valueOf(prefs.getString("profile", "") ?: "") }.getOrDefault(PollProfile.GENTLE)
         LiveDataEngine(appScope, session, exchangeLog, profile) { p -> prefs.edit().putString("profile", p.name).apply() }
     }
+
+    /** Пассивное чтение шины CAN через USB Robotell (только приём). */
+    val canBus by lazy { CanBusMonitor(this, appScope, exchangeLog) }
 
     val dashboards by lazy { DashboardStore(getSharedPreferences("dashboards", Context.MODE_PRIVATE)) }
 }

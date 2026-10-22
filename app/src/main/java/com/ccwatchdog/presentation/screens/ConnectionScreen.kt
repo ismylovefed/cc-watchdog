@@ -31,6 +31,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BluetoothSearching
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Button
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -88,8 +91,27 @@ private fun readSnapshot(context: Context): BtSnapshot {
     return BtSnapshot(adapter != null, enabled, granted)
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ConnectionScreen(vm: ConnectionViewModel = viewModel()) {
+fun ConnectionScreen() {
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf("OBD-адаптер (Bluetooth)", "Шина CAN (USB)").forEachIndexed { i, t ->
+                SegmentedButton(
+                    selected = tab == i,
+                    onClick = { tab = i },
+                    shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    modifier = Modifier.heightIn(min = 56.dp),
+                ) { Text(t) }
+            }
+        }
+        if (tab == 0) ObdConnectionSection() else CanBusSection()
+    }
+}
+
+@Composable
+private fun ObdConnectionSection(vm: ConnectionViewModel = viewModel()) {
     val context = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
