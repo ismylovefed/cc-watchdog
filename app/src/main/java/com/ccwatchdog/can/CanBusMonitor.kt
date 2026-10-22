@@ -73,6 +73,8 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
     private var capture: MutableList<CanFrame>? = null
     private var captureRaw: java.io.ByteArrayOutputStream? = null
     private var captureUntil = 0L
+    /** Номер текущей записи: таймер завершает только «свою» запись, а не следующую. */
+    private var captureToken = 0
     private var bytesIn = 0L
     private val recent = ArrayDeque<Int>()
 
@@ -165,8 +167,10 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
     }
 
     /** Записать все кадры за [seconds] секунд в файл (для разбора, какие ID что означают). */
+    @Synchronized
     fun startCapture(seconds: Int) {
         if (!_state.value.open || capture != null) return
+        val token = ++captureToken
         capture = mutableListOf()
         captureRaw = java.io.ByteArrayOutputStream()
         captureUntil = System.currentTimeMillis() + seconds * 1000L
@@ -174,7 +178,7 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
         // Завершение по таймеру — даже если с шины не пришло ни одного кадра.
         scope.launch {
             kotlinx.coroutines.delay(seconds * 1000L + 200)
-            finishCapture()
+            finishCapture(token)
         }
     }
 
@@ -218,7 +222,8 @@ class CanBusMonitor(private val context: Context, private val scope: CoroutineSc
     }
 
     @Synchronized
-    private fun finishCapture() {
+    private fun finishCapture(token: Int? = null) {
+        if (token != null && token != captureToken) return
         val c = capture ?: return
         capture = null
         val raw = captureRaw?.toByteArray()
