@@ -34,10 +34,10 @@ Kotlin, Compose + Material 3, Coroutines/Flow, Room, DataStore, штатный A
 - Запрещено: security access, ABS/ESP/airbag/иммобилайзер/руль/тормоза, базовые установки DSG в v1.
 - Не заявлять поддержку VIECAR/функции без проверки на реальном Teyes.
 
-## Мост ВК (логи из машины)
-- Пользователь шлёт логи/фото боту своего сообщества ВК; ответы — туда же, только владельцу.
-- `python -I tools/vk_bridge.py check | poll | send --file F` (ключ: `.secrets/vk_token.txt`, владелец: `.secrets/vk_owner_id.txt`; оба вне git).
-- `poll` кладёт файлы в `logs/inbox/`. Разобрать → краткий ответ по-русски в файл → `send --file`. Ключ в чат не выводить.
+## Мост Telegram (логи из машины) — основной канал
+- Бот @watchdogccbot; пишет и получает только владелец (id в `.secrets/tg_owner_id.txt`, ключ — `.secrets/tg_token.txt`, оба вне git).
+- `python -I tools/tg_bridge.py watch` в фоне (run_in_background) — без токенов, будит при новом сообщении; затем разбор `logs/inbox/`, ответ `send --file`/`send --text`, APK — `doc PATH подпись --name x.apk`, и снова `watch`.
+- ВК-мост (`tools/vk_bridge.py`) больше не используется: ВК не пропускает APK. Ключи в чат не выводить.
 
 ## UI
 Русский, ландшафт основной, тёмная тема, крупные зоны нажатия (≥56dp), адаптивно: Teyes 2K (горизонталь), планшет, телефон (портрет). Для дизайна — скилл `impeccable`.
