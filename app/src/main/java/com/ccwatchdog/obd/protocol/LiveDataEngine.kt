@@ -5,18 +5,21 @@ import com.ccwatchdog.obd.AdapterSession
 import com.ccwatchdog.obd.Phase
 import com.ccwatchdog.obd.elm.AdapterProtocol
 import com.ccwatchdog.obd.elm.AdapterResponse
+import com.ccwatchdog.domain.ChartPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Профиль опроса: пауза между полными циклами. По умолчанию — щадящий (ТЗ §6). */
 enum class PollProfile(val title: String, val pauseMs: Long) {
@@ -27,6 +30,9 @@ enum class PollProfile(val title: String, val pauseMs: Long) {
 
 /** Результат последнего запроса PID. «Нет ответа», «ошибка» и 0 — разные вещи. */
 enum class ReadingStatus { OK, NO_DATA, TIMEOUT, ERROR, DECODE_ERROR }
+
+/** Параметр конкретного блока: один PID у разных ЭБУ — разные величины. */
+data class ReadKey(val ecu: String, val pid: Int)
 
 /**
  * Последнее значение PID. [value]/[valueAtMillis] — последнее УСПЕШНОЕ значение; [status]/[statusAtMillis] —
@@ -57,28 +63,38 @@ data class Discovery(
     val primaryEcu: String? = null,
     val error: String? = null,
 ) {
-    val supported: Set<Int> get() = primaryEcu?.let { ecus[it] }.orEmpty().filterNot { Pids.isSupportMask(it) }.toSet()
+    fun supported(ecu: String): Set<Int> = ecus[ecu].orEmpty().filterNot { Pids.isSupportMask(it) }.toSet()
+    val supported: Set<Int> get() = primaryEcu?.let { supported(it) }.orEmpty()
 }
+
+/**
+ * Что опрашивать: [ecu] != null — физический запрос одному блоку (быстрее);
+ * null — функциональный запрос всем блокам (7DF), ответы раскладываются по [keys].
+ */
+data class PollTarget(val ecu: String?, val keys: Set<ReadKey>)
 
 data class LiveState(
     val discovery: Discovery = Discovery(),
-    val readings: Map<Int, Reading> = emptyMap(),
+    val readings: Map<ReadKey, Reading> = emptyMap(),
+    /** Последние значения для мини-графиков. */
+    val history: Map<ReadKey, List<ChartPoint>> = emptyMap(),
     val polling: Boolean = false,
+    /** Как реально идёт опрос: «7E8 напрямую», «все блоки». */
+    val addressing: String? = null,
 )
 
 /**
- * Обнаружение поддерживаемых PID и циклический опрос выбранных параметров.
- * Запускается, когда сеанс в READY; останавливается при любом другом состоянии.
- * Все запросы — только сервис 01 (чтение текущих данных) через общую очередь адаптера.
+ * Обнаружение поддерживаемых PID и циклический опрос текущей цели.
+ * Запускается, когда сеанс в READY. Все запросы — только сервис 01 (чтение).
+ * Физическая адресация (ISO 15765-4, 11 бит): запрос на ID ответа − 8 (7E8 → 7E0).
  */
 class LiveDataEngine(
     private val scope: CoroutineScope,
     private val session: AdapterSession,
     private val log: ExchangeLog,
-    initialSelection: Set<Int> = Pids.DEFAULT_SELECTION,
     initialProfile: PollProfile = PollProfile.GENTLE,
     private val clock: () -> Long = System::currentTimeMillis,
-    private val onSettingsChanged: (Set<Int>, PollProfile) -> Unit = { _, _ -> },
+    private val onProfileChanged: (PollProfile) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(LiveState())
     val state: StateFlow<LiveState> = _state
@@ -87,10 +103,16 @@ class LiveDataEngine(
     private val _samples = MutableSharedFlow<Reading>(extraBufferCapacity = 1024)
     val samples: SharedFlow<Reading> = _samples.asSharedFlow()
 
-    private val _selected = MutableStateFlow(initialSelection)
-    val selected: StateFlow<Set<Int>> = _selected
     private val _profile = MutableStateFlow(initialProfile)
     val profile: StateFlow<PollProfile> = _profile
+
+    private val _target = MutableStateFlow<PollTarget?>(null)
+    val target: StateFlow<PollTarget?> = _target
+
+    /** Канал адаптера: опрос и исключительные операции (DTC) не перемешиваются и не сбивают заголовок. */
+    private val bus = Mutex()
+    private var header: String? = null
+    private var countSuffixOk: Boolean? = null
 
     fun start() {
         scope.launch {
@@ -98,34 +120,48 @@ class LiveDataEngine(
                 if (ready) {
                     session.protocol?.let { run(it) }
                 } else {
-                    _state.update { it.copy(polling = false) }
+                    _state.update { it.copy(polling = false, addressing = null) }
                 }
             }
         }
     }
 
-    fun setSelected(pids: Set<Int>) {
-        _selected.value = pids
-        onSettingsChanged(pids, _profile.value)
+    fun setTarget(t: PollTarget?) {
+        _target.value = t
     }
 
     fun setProfile(p: PollProfile) {
         _profile.value = p
-        onSettingsChanged(_selected.value, p)
+        onProfileChanged(p)
+    }
+
+    /**
+     * Исключительный доступ к адаптеру для операций вне опроса (чтение/очистка DTC).
+     * Перед блоком включается функциональная адресация (все блоки) и заголовки.
+     */
+    suspend fun <T> exclusive(block: suspend (AdapterProtocol) -> T): T? {
+        val proto = session.protocol ?: return null
+        return bus.withLock {
+            setHeader(proto, FUNCTIONAL)
+            block(proto)
+        }
     }
 
     private suspend fun run(proto: AdapterProtocol) {
-        _state.value = LiveState(discovery = Discovery(running = true))
-        val discovery = discover(proto)
+        header = null
+        countSuffixOk = null
+        _state.update { LiveState(discovery = Discovery(running = true)) }
+        val discovery = bus.withLock { discover(proto) }
         _state.update { it.copy(discovery = discovery) }
         if (discovery.primaryEcu == null) return
-        poll(proto, discovery)
+        poll(proto)
     }
 
     /** Заголовки (ATH1) — чтобы различать ответы разных ЭБУ; затем 0100, 0120, … пока маска разрешает. */
     private suspend fun discover(proto: AdapterProtocol): Discovery {
         val headers = proto.send("ATH1", 2000, 1)
         if (headers !is AdapterResponse.Lines) log.info("ATH1 не принят — ответы ЭБУ без заголовков")
+        setHeader(proto, FUNCTIONAL)
 
         val ecus = mutableMapOf<String, MutableSet<Int>>()
         var base = 0x00
@@ -148,55 +184,110 @@ class LiveDataEngine(
         ecus.forEach { (ecu, pids) ->
             log.info("ЭБУ $ecu: PID ${pids.filterNot { Pids.isSupportMask(it) }.sorted().joinToString(" ") { "%02X".format(it) }}")
         }
-        log.info("основной ЭБУ для приборов: $primary")
         return Discovery(done = true, ecus = ecus, primaryEcu = primary)
     }
 
-    private suspend fun poll(proto: AdapterProtocol, d: Discovery) {
+    private suspend fun poll(proto: AdapterProtocol) {
         _state.update { it.copy(polling = true) }
         while (true) {
-            val pids = (_selected.value intersect d.supported).filter { it in Pids.all }.sorted()
+            val d = _state.value.discovery
+            val t = _target.value ?: PollTarget(d.primaryEcu, d.supported.filter { it in Pids.DEFAULT_SELECTION }.map { ReadKey(d.primaryEcu!!, it) }.toSet())
+            // Опрашиваются только поддерживаемые блоком PID с известной формулой.
+            val keys = t.keys.filter { it.pid in Pids.all && it.pid in d.supported(it.ecu) }
+            val pids = keys.map { it.pid }.distinct().sorted()
             if (pids.isEmpty()) {
                 delay(500)
                 continue
             }
+            val physical = t.ecu?.takeIf { requestId(it) != null && keys.all { k -> k.ecu == t.ecu } }
             for (pid in pids) {
-                val r = proto.send("01%02X".format(pid), 1500, 0)
-                if (r is AdapterResponse.Disconnected) {
+                val alive = bus.withLock {
+                    val target = physical?.let { requestId(it) } ?: FUNCTIONAL
+                    if (!setHeader(proto, target)) return@withLock true
+                    val suffix = if (physical != null && countSuffix(proto)) "1" else ""
+                    _state.update { it.copy(addressing = if (physical != null) "$physical напрямую" else "все блоки") }
+                    val r = proto.send("01%02X".format(pid) + suffix, 1500, 0)
+                    if (r is AdapterResponse.Disconnected) return@withLock false
+                    record(pid, r, keys.filter { it.pid == pid })
+                    true
+                }
+                if (!alive) {
                     _state.update { it.copy(polling = false) }
                     return
                 }
-                record(pid, r, d.primaryEcu)
             }
             delay(_profile.value.pauseMs)
         }
     }
 
-    private fun record(pid: Int, r: AdapterResponse, primary: String?) {
-        val now = clock()
-        val def = Pids.all.getValue(pid)
-        var emitted: Reading? = null
-        _state.update { st ->
-            val prev = st.readings[pid]
-            val next = when (r) {
-                is AdapterResponse.Lines -> {
-                    val frames = Mode01Parser.parse(r.lines, pid)
-                    val f = frames.firstOrNull { it.ecu == primary } ?: frames.firstOrNull { it.ecu == null }
-                    val v = f?.let { Pids.decode(def, it.data) }
-                    if (v != null) Reading(pid, v, now, ReadingStatus.OK, now, r.lines.joinToString(" | "), f.ecu)
-                    else failed(prev, pid, ReadingStatus.DECODE_ERROR, now, r.raw)
-                }
-                AdapterResponse.NoData -> failed(prev, pid, ReadingStatus.NO_DATA, now, null)
-                is AdapterResponse.Timeout -> failed(prev, pid, ReadingStatus.TIMEOUT, now, r.partial)
-                is AdapterResponse.Error -> failed(prev, pid, ReadingStatus.ERROR, now, r.raw)
-                is AdapterResponse.Disconnected -> failed(prev, pid, ReadingStatus.ERROR, now, null)
-            }
-            emitted = next
-            st.copy(readings = st.readings + (pid to next))
+    /** Ставит заголовок запроса, если он ещё не такой. false — адаптер не принял. */
+    private suspend fun setHeader(proto: AdapterProtocol, id: String): Boolean {
+        if (header == id) return true
+        val r = proto.send("ATSH$id", 2000, 1)
+        return if (r is AdapterResponse.Lines) {
+            header = id
+            log.info(if (id == FUNCTIONAL) "адресация: все блоки (7DF)" else "адресация: напрямую $id")
+            true
+        } else {
+            log.error("ATSH$id не принят")
+            false
         }
-        emitted?.let { _samples.tryEmit(it) }
     }
 
-    private fun failed(prev: Reading?, pid: Int, status: ReadingStatus, now: Long, raw: String?) =
-        Reading(pid, prev?.value, prev?.valueAtMillis, status, now, raw, prev?.ecu)
+    /**
+     * Число ожидаемых ответов в конце запроса («010C1») — ELM возвращается сразу после ответа,
+     * не дожидаясь тайм-аута. Проверяется один раз на безопасном 0100; не поддерживается — не используется.
+     */
+    private suspend fun countSuffix(proto: AdapterProtocol): Boolean {
+        countSuffixOk?.let { return it }
+        val ok = proto.send("01001", 2000, 0).let { it is AdapterResponse.Lines && it.lines.any { l -> l.replace(" ", "").contains("4100") } }
+        countSuffixOk = ok
+        log.info(if (ok) "ускоренный режим (число ответов в запросе) поддерживается" else "число ответов в запросе не поддерживается")
+        return ok
+    }
+
+    private fun record(pid: Int, r: AdapterResponse, keys: List<ReadKey>) {
+        val now = clock()
+        val def = Pids.all.getValue(pid)
+        val emitted = mutableListOf<Reading>()
+        _state.update { st ->
+            val readings = st.readings.toMutableMap()
+            val history = st.history.toMutableMap()
+            val frames = (r as? AdapterResponse.Lines)?.let { Mode01Parser.parse(it.lines, pid) }.orEmpty()
+            for (key in keys) {
+                val prev = readings[key]
+                val next = when (r) {
+                    is AdapterResponse.Lines -> {
+                        val f = frames.firstOrNull { it.ecu == key.ecu } ?: frames.firstOrNull { it.ecu == null }
+                        val v = f?.let { Pids.decode(def, it.data) }
+                        if (v != null) Reading(pid, v, now, ReadingStatus.OK, now, r.lines.joinToString(" | "), key.ecu)
+                        else failed(prev, pid, key.ecu, ReadingStatus.DECODE_ERROR, now, r.raw)
+                    }
+                    AdapterResponse.NoData -> failed(prev, pid, key.ecu, ReadingStatus.NO_DATA, now, null)
+                    is AdapterResponse.Timeout -> failed(prev, pid, key.ecu, ReadingStatus.TIMEOUT, now, r.partial)
+                    is AdapterResponse.Error -> failed(prev, pid, key.ecu, ReadingStatus.ERROR, now, r.raw)
+                    is AdapterResponse.Disconnected -> failed(prev, pid, key.ecu, ReadingStatus.ERROR, now, null)
+                }
+                readings[key] = next
+                history[key] = (history[key].orEmpty() + ChartPoint(now, if (next.status == ReadingStatus.OK) next.value else null)).takeLast(HISTORY)
+                emitted += next
+            }
+            st.copy(readings = readings, history = history)
+        }
+        emitted.forEach { _samples.tryEmit(it) }
+    }
+
+    private fun failed(prev: Reading?, pid: Int, ecu: String, status: ReadingStatus, now: Long, raw: String?) =
+        Reading(pid, prev?.value, prev?.valueAtMillis, status, now, raw, ecu)
+
+    companion object {
+        const val FUNCTIONAL = "7DF"
+        private const val HISTORY = 120
+
+        /** 7E8…7EF → 7E0…7E7 (ISO 15765-4, 11 бит). Для других ID физическая адресация не используется. */
+        fun requestId(ecu: String): String? {
+            val id = ecu.toIntOrNull(16) ?: return null
+            return if (ecu.length == 3 && id in 0x7E8..0x7EF) "%03X".format(id - 8) else null
+        }
+    }
 }

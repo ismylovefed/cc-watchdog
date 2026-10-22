@@ -68,7 +68,7 @@ class DiagnosticsViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(busy = DiagBusy.CLEARING, error = null) }
             val before = _ui.value.result?.let(::codesText)
             wa.exchangeLog.info("ОЧИСТКА ОШИБОК (сервис 04) по подтверждению пользователя")
-            val res = DtcReader(proto).clear()
+            val res = wa.liveData.exclusive { DtcReader(it).clear() } ?: DtcReader(proto).clear()
             val after = doRead("after_clear")
             val (resultText, error) = when (res) {
                 is ClearResult.Answered -> {
@@ -111,7 +111,8 @@ class DiagnosticsViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun doRead(reason: String): DtcReadResult? {
         val proto = wa.session.protocol ?: return null
         val primary = wa.liveData.state.value.discovery.primaryEcu ?: "7E8"
-        val r = DtcReader(proto).read(primary)
+        // Исключительный доступ: опрос приборов не вклинивается и не меняет адресацию посреди чтения.
+        val r = wa.liveData.exclusive { DtcReader(it).read(primary) } ?: DtcReader(proto).read(primary)
         if (r.disconnected) return null
         val id = dao.insertSnapshot(DtcSnapshot(timestamp = r.atMillis, mil = r.monitor?.mil, dtcCount = r.monitor?.dtcCount, reason = reason, reportJson = DiagnosticReport.json(r, context())))
         dao.insertEntries(

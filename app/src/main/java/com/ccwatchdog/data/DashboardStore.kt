@@ -1,0 +1,123 @@
+package com.ccwatchdog.data
+
+import android.content.SharedPreferences
+import com.ccwatchdog.obd.protocol.Discovery
+import com.ccwatchdog.obd.protocol.Pids
+import com.ccwatchdog.obd.protocol.PollTarget
+import com.ccwatchdog.obd.protocol.ReadKey
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+enum class GaugeStyle(val title: String) {
+    NUMBER("Число"),
+    BAR("Шкала"),
+    DIAL("Циферблат"),
+    TREND("График"),
+}
+
+data class GaugeConf(val ecu: String, val pid: Int, val style: GaugeStyle)
+
+/**
+ * Экран приборов. [ecu] != null — все приборы одного блока, опрос напрямую (быстрее);
+ * null — смешанный экран, опрос всех блоков сразу (медленнее).
+ */
+data class DashPage(val id: String, val title: String, val ecu: String?, val gauges: List<GaugeConf>) {
+    fun target() = PollTarget(ecu, gauges.map { ReadKey(it.ecu, it.pid) }.toSet())
+}
+
+/** Экраны приборов пользователя, хранятся в SharedPreferences (JSON). */
+class DashboardStore(private val prefs: SharedPreferences) {
+    private val _pages = MutableStateFlow(load() ?: listOf(defaultEnginePage()))
+    val pages: StateFlow<List<DashPage>> = _pages
+
+    fun update(page: DashPage) = save(_pages.value.map { if (it.id == page.id) page else it })
+
+    fun add(title: String, ecu: String?, gauges: List<GaugeConf>): DashPage {
+        val p = DashPage(UUID.randomUUID().toString(), title, ecu, gauges)
+        save(_pages.value + p)
+        return p
+    }
+
+    fun remove(id: String) {
+        if (_pages.value.size > 1) save(_pages.value.filterNot { it.id == id })
+    }
+
+    /** После обнаружения: для каждого нового блока — свой экран (один раз; удалённый не возвращается). */
+    fun ensureForDiscovery(d: Discovery) {
+        if (!d.done) return
+        val known = prefs.getStringSet(KEY_KNOWN, emptySet()).orEmpty().toMutableSet()
+        var pages = _pages.value
+        for ((ecu, _) in d.ecus) {
+            if (ecu in known || ecu == "?") continue
+            known += ecu
+            if (pages.any { it.ecu == ecu }) continue
+            val supported = d.supported(ecu)
+            pages = pages + DashPage(UUID.randomUUID().toString(), titleFor(ecu, supported), ecu, defaultGauges(ecu, supported))
+        }
+        prefs.edit().putStringSet(KEY_KNOWN, known).apply()
+        if (pages != _pages.value) save(pages)
+    }
+
+    private fun save(pages: List<DashPage>) {
+        _pages.value = pages
+        prefs.edit().putString(KEY_PAGES, toJson(pages)).apply()
+    }
+
+    private fun load(): List<DashPage>? = prefs.getString(KEY_PAGES, null)?.let { runCatching { fromJson(it) }.getOrNull() }?.takeIf { it.isNotEmpty() }
+
+    companion object {
+        private const val KEY_PAGES = "pages"
+        private const val KEY_KNOWN = "known_ecus"
+
+        private val DEFAULT_STYLES = mapOf(
+            0x0C to GaugeStyle.DIAL, 0x0D to GaugeStyle.DIAL, 0x05 to GaugeStyle.BAR,
+            0x04 to GaugeStyle.BAR, 0x11 to GaugeStyle.BAR, 0x5C to GaugeStyle.BAR,
+        )
+
+        fun styleFor(pid: Int) = if (pid in Pids.RANGES) DEFAULT_STYLES[pid] ?: GaugeStyle.NUMBER else GaugeStyle.NUMBER
+
+        fun defaultEnginePage() = DashPage("engine", "Двигатель", "7E8", Pids.DEFAULT_SELECTION.sortedBy { Pids.DEFAULT_SELECTION.indexOf(it) }.map { GaugeConf("7E8", it, styleFor(it)) })
+
+        fun defaultGauges(ecu: String, supported: Set<Int>) =
+            Pids.DEFAULT_SELECTION.filter { it in supported }.map { GaugeConf(ecu, it, styleFor(it)) }
+
+        /** «Двигатель» — только по признакам (топливные коррекции/угол опережения), иначе честно «Блок ID». */
+        fun titleFor(ecu: String, supported: Set<Int>) =
+            if (0x06 in supported || 0x0E in supported) "Двигатель" else "Блок $ecu"
+
+        fun toJson(pages: List<DashPage>): String = JSONArray().apply {
+            pages.forEach { p ->
+                put(
+                    JSONObject().apply {
+                        put("id", p.id)
+                        put("title", p.title)
+                        put("ecu", p.ecu ?: JSONObject.NULL)
+                        put("gauges", JSONArray().apply {
+                            p.gauges.forEach { g -> put(JSONObject().put("ecu", g.ecu).put("pid", g.pid).put("style", g.style.name)) }
+                        })
+                    },
+                )
+            }
+        }.toString()
+
+        fun fromJson(s: String): List<DashPage> {
+            val a = JSONArray(s)
+            return (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                val g = o.getJSONArray("gauges")
+                DashPage(
+                    o.getString("id"),
+                    o.getString("title"),
+                    if (o.isNull("ecu")) null else o.getString("ecu"),
+                    (0 until g.length()).map { j ->
+                        val x = g.getJSONObject(j)
+                        GaugeConf(x.getString("ecu"), x.getInt("pid"), runCatching { GaugeStyle.valueOf(x.getString("style")) }.getOrDefault(GaugeStyle.NUMBER))
+                    },
+                )
+            }
+        }
+    }
+}

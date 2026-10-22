@@ -11,6 +11,8 @@ import com.ccwatchdog.obd.fake.healthyElm
 import com.ccwatchdog.obd.fake.reply
 import com.ccwatchdog.obd.protocol.LiveDataEngine
 import com.ccwatchdog.obd.protocol.PollProfile
+import com.ccwatchdog.obd.protocol.PollTarget
+import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.transport.AdapterDevice
 import com.ccwatchdog.obd.transport.TransportKind
 import kotlinx.coroutines.CoroutineScope
@@ -37,8 +39,9 @@ class RecorderTest {
         "ATH1" -> reply("OK\r\r>")
         "0100" -> reply("7E8 06 41 00 BE 1F A8 13 \r\r>")
         "0120" -> reply("7E8 06 41 20 80 00 00 00 \r\r>")
-        "010C" -> reply("7E8 04 41 0C 1A F8 55 55 55\r\r>")
-        "0105" -> reply("NO DATA\r\r>")
+        "010C", "010C1" -> reply("7E8 04 41 0C 1A F8 55 55 55\r\r>")
+        "0105", "01051" -> reply("NO DATA\r\r>")
+        "01001" -> reply("7E8 06 41 00 BE 1F A8 13 \r\r>")
         else -> healthyElm(cmd)
     }
 
@@ -52,7 +55,8 @@ class RecorderTest {
         val sc = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
         val log = ExchangeLog(clock = { 0L })
         val session = AdapterSession(sc, { FakeTransport(responder = ::car) }, log, clock = { 0L })
-        val engine = LiveDataEngine(sc, session, log, setOf(0x0C, 0x05), PollProfile.GENTLE, clock = { testScheduler.currentTime })
+        val engine = LiveDataEngine(sc, session, log, PollProfile.GENTLE, clock = { testScheduler.currentTime })
+        engine.setTarget(PollTarget("7E8", setOf(ReadKey("7E8", 0x0C), ReadKey("7E8", 0x05))))
         val rec = Recorder(sc, dao, engine, session, clock = { testScheduler.currentTime })
         engine.start()
         session.connect(AdapterDevice("Viecar", "00:11:22:33:44:55", TransportKind.BLE))

@@ -11,6 +11,18 @@ import android.graphics.Canvas
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import com.ccwatchdog.presentation.theme.WatchdogTheme
+import com.ccwatchdog.presentation.screens.DashboardPageView
+import com.ccwatchdog.data.DashPage
+import com.ccwatchdog.data.GaugeConf
+import com.ccwatchdog.data.GaugeStyle
+import com.ccwatchdog.domain.ChartPoint
+import com.ccwatchdog.obd.protocol.Discovery
+import com.ccwatchdog.obd.protocol.LiveState
+import com.ccwatchdog.obd.protocol.ReadKey
+import com.ccwatchdog.obd.protocol.Reading
+import com.ccwatchdog.obd.protocol.ReadingStatus
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +54,43 @@ class ScreenshotTest {
         val dir = File("build/screenshots").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    private fun shootDashboard(name: String) {
+        val now = 100_000L
+        val gauges = listOf(
+            GaugeConf("7E8", 0x0C, GaugeStyle.DIAL), GaugeConf("7E8", 0x0D, GaugeStyle.DIAL),
+            GaugeConf("7E8", 0x05, GaugeStyle.BAR), GaugeConf("7E8", 0x04, GaugeStyle.BAR),
+            GaugeConf("7E8", 0x0F, GaugeStyle.NUMBER), GaugeConf("7E8", 0x0E, GaugeStyle.TREND),
+        )
+        val values = mapOf(0x0C to 2350.0, 0x0D to 64.0, 0x05 to 88.0, 0x04 to 37.6, 0x0F to 27.0, 0x0E to 12.5)
+        val readings = values.map { (pid, v) -> ReadKey("7E8", pid) to Reading(pid, v, now - 200, ReadingStatus.OK, now - 200, null, "7E8") }.toMap() +
+            (ReadKey("7E8", 0x0F) to Reading(0x0F, 27.0, now - 9_000, ReadingStatus.NO_DATA, now - 300, null, "7E8"))
+        val history = mapOf(ReadKey("7E8", 0x0E) to (0 until 40).map { ChartPoint(now - 40_000 + it * 1000L, 8.0 + (it % 9) * 1.3) })
+        val live = LiveState(Discovery(done = true, ecus = mapOf("7E8" to values.keys), primaryEcu = "7E8"), readings, history, polling = true, addressing = "7E8 напрямую")
+        rule.setContent {
+            WatchdogTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                    DashboardPageView(DashPage("t", "Двигатель", "7E8", gauges), live, now) {}
+                }
+            }
+        }
+        save(name)
+    }
+
+    private fun save(name: String) {
+        rule.waitForIdle()
+        val v = rule.activity.window.decorView
+        val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(bmp))
+        val dir = File("build/screenshots").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesDashboard() = shootDashboard("teyes_dashboard")
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun phoneDashboard() = shootDashboard("phone_dashboard")
 
     // Teyes CC3 2K: 2000×1200 px; плотность не подтверждена — берём пессимистичную hdpi (≈833×500 dp).
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")

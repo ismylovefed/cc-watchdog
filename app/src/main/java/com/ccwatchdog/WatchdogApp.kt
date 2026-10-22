@@ -2,6 +2,7 @@ package com.ccwatchdog
 
 import android.app.Application
 import android.content.Context
+import com.ccwatchdog.data.DashboardStore
 import com.ccwatchdog.data.Recorder
 import com.ccwatchdog.data.RecordingService
 import com.ccwatchdog.data.WatchdogDatabase
@@ -9,7 +10,6 @@ import com.ccwatchdog.logging.CrashRecorder
 import com.ccwatchdog.logging.ExchangeLog
 import com.ccwatchdog.obd.AdapterSession
 import com.ccwatchdog.obd.protocol.LiveDataEngine
-import com.ccwatchdog.obd.protocol.Pids
 import com.ccwatchdog.obd.protocol.PollProfile
 import com.ccwatchdog.obd.transport.BleGattTransport
 import com.ccwatchdog.obd.transport.BluetoothSppTransport
@@ -33,6 +33,8 @@ class WatchdogApp : Application() {
         crashes.takeLast()?.let { exchangeLog.error("предыдущий сбой приложения:\n$it") }
         crashes.install()
         liveData.start()
+        // Новые блоки после обнаружения получают свой экран приборов.
+        appScope.launch { liveData.state.map { it.discovery }.distinctUntilChanged().collect { dashboards.ensureForDiscovery(it) } }
         appScope.launch {
             runCatching { recorder.recoverInterrupted() }
         }
@@ -62,13 +64,9 @@ class WatchdogApp : Application() {
 
     val liveData by lazy {
         val prefs = getSharedPreferences("live", Context.MODE_PRIVATE)
-        val selection = prefs.getStringSet("pids", null)?.mapNotNull { it.toIntOrNull(16) }?.toSet() ?: Pids.DEFAULT_SELECTION
         val profile = runCatching { PollProfile.valueOf(prefs.getString("profile", "") ?: "") }.getOrDefault(PollProfile.GENTLE)
-        LiveDataEngine(appScope, session, exchangeLog, selection, profile) { pids, p ->
-            prefs.edit()
-                .putStringSet("pids", pids.map { "%02X".format(it) }.toSet())
-                .putString("profile", p.name)
-                .apply()
-        }
+        LiveDataEngine(appScope, session, exchangeLog, profile) { p -> prefs.edit().putString("profile", p.name).apply() }
     }
+
+    val dashboards by lazy { DashboardStore(getSharedPreferences("dashboards", Context.MODE_PRIVATE)) }
 }

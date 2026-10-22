@@ -8,7 +8,7 @@ import com.ccwatchdog.data.CsvExport
 import com.ccwatchdog.data.PidStats
 import com.ccwatchdog.data.RecordingSession
 import com.ccwatchdog.data.SessionSummary
-import com.ccwatchdog.presentation.components.ChartPoint
+import com.ccwatchdog.domain.ChartPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow

@@ -20,10 +20,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.ccwatchdog.domain.ChartPoint
 import com.ccwatchdog.presentation.theme.LocalStatusColors
-
-/** Точка графика: [value] == null — измерения нет (разрыв линии, отметка внизу). */
-data class ChartPoint(val t: Long, val value: Double?)
 
 /**
  * Линейный график по времени. Щипок — масштаб по оси времени, перетаскивание — сдвиг,
@@ -36,6 +34,7 @@ fun LineChart(
     formatValue: (Double) -> String,
     modifier: Modifier = Modifier,
     height: Dp = 240.dp,
+    showAxes: Boolean = true,
 ) {
     var zoom by remember(points) { mutableFloatStateOf(1f) }
     var offset by remember(points) { mutableFloatStateOf(0f) } // доля полной шкалы слева
@@ -70,8 +69,8 @@ fun LineChart(
         val visEnd = t0 + (span * (offset + 1f / zoom)).toLong()
         val visible = points.filter { it.t in visStart..visEnd }
         val values = visible.mapNotNull { it.value }
-        val leftPad = 64f
-        val bottomPad = 28f
+        val leftPad = if (showAxes) 64f else 0f
+        val bottomPad = if (showAxes) 28f else 4f
         val w = size.width - leftPad
         val h = size.height - bottomPad
 
@@ -86,8 +85,10 @@ fun LineChart(
             val gy = h * i / 2f
             drawLine(grid, Offset(leftPad, gy), Offset(size.width, gy), strokeWidth = 1f)
         }
-        drawText(measurer, formatValue(vMax), Offset(0f, 0f), label)
-        drawText(measurer, formatValue(vMin), Offset(0f, h - 16f), label)
+        if (showAxes) {
+            drawText(measurer, formatValue(vMax), Offset(0f, 0f), label)
+            drawText(measurer, formatValue(vMin), Offset(0f, h - 16f), label)
+        }
 
         val path = Path()
         var penDown = false
@@ -107,8 +108,10 @@ fun LineChart(
             val s = (t - startMillis) / 1000
             return "%d:%02d".format(s / 60, s % 60)
         }
-        drawText(measurer, mmss(visStart), Offset(leftPad, h + 10f), label)
-        val endLabel = measurer.measure(mmss(visEnd), label)
-        drawText(endLabel, topLeft = Offset(size.width - endLabel.size.width, h + 10f))
+        if (showAxes) {
+            drawText(measurer, mmss(visStart), Offset(leftPad, h + 10f), label)
+            val endLabel = measurer.measure(mmss(visEnd), label)
+            drawText(endLabel, topLeft = Offset(size.width - endLabel.size.width, h + 10f))
+        }
     }
 }

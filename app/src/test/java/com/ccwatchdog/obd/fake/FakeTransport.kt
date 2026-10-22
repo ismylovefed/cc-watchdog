@@ -72,7 +72,7 @@ class FakeTransport(
 }
 
 /** Типичный ELM327 v1.5 + CAN-автомобиль. */
-fun healthyElm(cmd: String): FakeReply = when (cmd) {
+fun healthyElm(cmd: String): FakeReply = if (cmd.startsWith("ATSH")) reply("OK\r\r>") else when (cmd) {
     "ATZ" -> reply("\r\rELM327 v1.5\r\r>")
     "ATE0" -> reply("ATE0\rOK\r\r>")
     "ATL0", "ATH0", "ATSP0" -> reply("OK\r\r>")
