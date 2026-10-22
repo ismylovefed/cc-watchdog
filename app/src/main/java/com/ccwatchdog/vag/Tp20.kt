@@ -27,7 +27,9 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
     suspend fun identify(m: VagModule): Tp20Result {
         try {
             // Широкий фильтр приёма 0x200–0x2FF: ответ на открытие канала ожидается на 0x200+адрес, но так видно любой.
-            if (!setup(listOf("ATH1", "ATCAF0", "ATSH200", "ATCF200", "ATCM700"))) return Tp20Result.Failed("настройка адаптера", "адаптер не принял команды сырого режима")
+            // Адаптивный тайм-аут после быстрых OBD-ответов может быть ~десятки мс — шлюз может отвечать дольше.
+            // ATAT0 + ATSTFF: ждать до ~1 с.
+            if (!setup(listOf("ATH1", "ATCAF0", "ATAT0", "ATSTFF", "ATSH200", "ATCF200", "ATCM700"))) return Tp20Result.Failed("настройка адаптера", "адаптер не принял команды сырого режима")
             val resp = proto.send("%02XC00010000301".format(m.address), 1000, 0)
             if (resp is AdapterResponse.Disconnected) return Tp20Result.Disconnected
             val all = frames(resp)
@@ -50,7 +52,7 @@ class Tp20Client(private val proto: AdapterProtocol, private val log: ExchangeLo
             return Tp20Result.Opened(tx, rx, ident?.let { kwpText(it) }, if (ident == null) "ответ KWP 1A 9B не получен" else null)
         } finally {
             // Фильтр «принимать всё» и автоматический приём — адаптер возвращается в обычный режим.
-            setup(listOf("ATCAF1", "ATCF000", "ATCM000", "ATAR"))
+            setup(listOf("ATCAF1", "ATAT1", "ATST32", "ATCF000", "ATCM000", "ATAR"))
         }
     }
 
