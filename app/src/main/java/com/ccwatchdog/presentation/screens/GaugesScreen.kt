@@ -1,7 +1,22 @@
 package com.ccwatchdog.presentation.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
+import com.ccwatchdog.presentation.components.GaugeIcons
+import com.ccwatchdog.presentation.components.PanelShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -108,6 +123,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
     LaunchedEffect(page) { engine.setTarget(page?.target()) }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ScrollableTabRow(
             selectedTabIndex = idx,
             edgePadding = 0.dp,
@@ -116,6 +132,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
                 if (idx < pos.size) TabRowDefaults.SecondaryIndicator(Modifier.tabIndicatorOffset(pos[idx]), color = MaterialTheme.colorScheme.primary)
             },
             divider = {},
+            modifier = Modifier.weight(1f),
         ) {
             pages.forEachIndexed { i, p ->
                 Tab(
@@ -140,32 +157,32 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
                 modifier = Modifier.heightIn(min = 56.dp),
             )
         }
-
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(statusLine(live, page, profile), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             if (page != null) {
-                OutlinedButton(onClick = { editId = page.id }, modifier = Modifier.heightIn(min = 56.dp)) {
-                    Icon(Icons.Outlined.Tune, contentDescription = null)
-                    Text("Настроить", modifier = Modifier.padding(start = 8.dp))
+                FilledTonalIconButton(onClick = { editId = page.id }, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Outlined.Tune, contentDescription = "Настроить экран")
                 }
             }
             RecordButton()
         }
         if (session.phase != Phase.READY && session.phase != Phase.INITIALIZING) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clip(PanelShape).background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    if (live.readings.isEmpty()) "Нет связи с автомобилем. Значения появятся после подключения."
-                    else "Связь потеряна — показаны последние значения, они устарели.",
+                    if (live.readings.isEmpty()) "Нет связи с автомобилем" else "Связь потеряна — значения устарели",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                Button(onClick = onOpenConnection, modifier = Modifier.heightIn(min = 56.dp)) { Text("Подключение") }
+                TextButton(onClick = onOpenConnection, modifier = Modifier.heightIn(min = 56.dp)) { Text("Подключить") }
             }
         }
 
         HorizontalPager(pager, Modifier.weight(1f), key = { pages.getOrNull(it)?.id ?: it }) { i ->
-            pages.getOrNull(i)?.let { DashboardPageView(it, live, now) { editId = it.id } }
+            pages.getOrNull(i)?.let { p ->
+                DashboardPageView(p, live, now, onReorder = { order -> store.update(p.copy(gauges = order + p.gauges.filterNot { it in order })) }) { editId = p.id }
+            }
         }
     }
 
@@ -176,34 +193,20 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
     }
 }
 
-private fun statusLine(live: LiveState, page: DashPage?, profile: PollProfile): String {
-    val d = live.discovery
-    return when {
-        d.running -> "Определяю поддерживаемые параметры…"
-        d.error != null -> "Не удалось определить параметры: ${d.error}"
-        !d.done -> "Блоки ещё не опрошены"
-        else -> {
-            val rate = page?.gauges?.firstOrNull()?.let { g -> updateRate(live, ReadKey(g.ecu, g.pid)) }
-            listOfNotNull(
-                live.addressing?.let { "опрос: $it" },
-                rate?.let { "≈ %.1f обн/с".format(it) },
-                profile.title.lowercase() + " режим",
-            ).joinToString(" · ")
-        }
-    }
-}
+private fun gaugeKey(g: GaugeConf) = "${g.ecu}-${g.pid}"
 
-/** Частота обновления параметра по последним точкам истории. */
-private fun updateRate(live: LiveState, key: ReadKey): Double? {
-    val h = live.history[key]?.takeLast(10) ?: return null
-    if (h.size < 3) return null
-    val span = h.last().t - h.first().t
-    return if (span <= 0) null else (h.size - 1) * 1000.0 / span
-}
-
-/** Сетка приборов одного экрана — без собственного состояния (удобно для проверки скриншотом). */
+/**
+ * Сетка приборов одного экрана. Долгое нажатие на прибор и перетаскивание — смена порядка;
+ * новый порядок отдаётся в [onReorder] при отпускании.
+ */
 @Composable
-fun DashboardPageView(page: DashPage, live: LiveState, now: Long, onEdit: () -> Unit) {
+fun DashboardPageView(
+    page: DashPage,
+    live: LiveState,
+    now: Long,
+    onReorder: (List<GaugeConf>) -> Unit = {},
+    onEdit: () -> Unit,
+) {
     val d = live.discovery
     // До обнаружения показываем всё настроенное; после — только то, что блок поддерживает.
     val gauges = page.gauges.filter { g ->
@@ -216,15 +219,74 @@ fun DashboardPageView(page: DashPage, live: LiveState, now: Long, onEdit: () -> 
         }
         return
     }
+    val grid = rememberLazyGridState()
+    val haptic = LocalHapticFeedback.current
+    val reorder by rememberUpdatedState(onReorder)
+    var order by remember(gauges) { mutableStateOf(gauges) }
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+
     BoxWithConstraints {
         val compact = maxWidth < 600.dp
         LazyVerticalGrid(
             columns = GridCells.Adaptive(minSize = if (compact) 160.dp else 230.dp),
+            state = grid,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.pointerInput(gauges) {
+                fun itemAt(p: Offset) = grid.layoutInfo.visibleItemsInfo.firstOrNull {
+                    p.x >= it.offset.x && p.x < it.offset.x + it.size.width && p.y >= it.offset.y && p.y < it.offset.y + it.size.height
+                }
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { p ->
+                        itemAt(p)?.let {
+                            dragKey = it.key as String
+                            dragOffset = Offset.Zero
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                    },
+                    onDrag = { change, amount ->
+                        val key = dragKey ?: return@detectDragGesturesAfterLongPress
+                        change.consume()
+                        dragOffset += amount
+                        val info = grid.layoutInfo
+                        val cur = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return@detectDragGesturesAfterLongPress
+                        val center = Offset(cur.offset.x + dragOffset.x + cur.size.width / 2f, cur.offset.y + dragOffset.y + cur.size.height / 2f)
+                        val target = itemAt(center)
+                        if (target != null && target.key != key) {
+                            val from = order.indexOfFirst { gaugeKey(it) == key }
+                            val to = order.indexOfFirst { gaugeKey(it) == target.key }
+                            if (from >= 0 && to >= 0) {
+                                order = order.toMutableList().apply { add(to, removeAt(from)) }
+                                // Плитки одного размера: перетаскиваемая встаёт на место цели — сдвигаем смещение, чтобы она осталась под пальцем.
+                                dragOffset += Offset((cur.offset.x - target.offset.x).toFloat(), (cur.offset.y - target.offset.y).toFloat())
+                            }
+                        }
+                        // Автопрокрутка у краёв.
+                        val edge = 64.dp.toPx()
+                        val delta = when {
+                            center.y > info.viewportEndOffset - edge -> 14f
+                            center.y < info.viewportStartOffset + edge -> -14f
+                            else -> 0f
+                        }
+                        if (delta != 0f) dragOffset += Offset(0f, grid.dispatchRawDelta(delta))
+                    },
+                    onDragEnd = {
+                        if (dragKey != null && order != gauges) reorder(order)
+                        dragKey = null
+                        dragOffset = Offset.Zero
+                    },
+                    onDragCancel = {
+                        order = gauges
+                        dragKey = null
+                        dragOffset = Offset.Zero
+                    },
+                )
+            },
         ) {
-            items(gauges, key = { "${it.ecu}-${it.pid}" }) { g ->
+            items(order, key = ::gaugeKey) { g ->
                 val key = ReadKey(g.ecu, g.pid)
+                val dragging = gaugeKey(g) == dragKey
                 GaugeTile(
                     def = Pids.all.getValue(g.pid),
                     style = g.style,
@@ -232,7 +294,17 @@ fun DashboardPageView(page: DashPage, live: LiveState, now: Long, onEdit: () -> 
                     history = live.history[key].orEmpty(),
                     now = now,
                     compact = compact,
-                    ecuLabel = g.ecu,
+                    dragging = dragging,
+                    modifier = if (dragging) {
+                        Modifier.zIndex(1f).graphicsLayer {
+                            translationX = dragOffset.x
+                            translationY = dragOffset.y
+                            scaleX = 1.04f
+                            scaleY = 1.04f
+                        }
+                    } else {
+                        Modifier.animateItem()
+                    },
                 )
             }
         }
@@ -289,6 +361,7 @@ private fun PageEditSheet(
             }
 
             Text("Приборы", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
+            Text("Порядок: удерживайте прибор на экране и перетащите.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!d.done) Text("Список появится после подключения и опроса блоков.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val candidates = (if (page.ecu != null) listOf(page.ecu) else ecus)
                 .flatMap { e ->
@@ -304,8 +377,11 @@ private fun PageEditSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(conf != null, { store.update(toggle(page, k, conf)) }, colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary))
+                        Icon(GaugeIcons.forPid(k.pid), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp).size(22.dp))
                         Text(def.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        Text((if (page.ecu == null) "${k.ecu} · " else "") + "PID ${def.hex}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (page.ecu == null) {
+                            Text(if (k.ecu == CanPids.CAN_ECU) "шина" else "блок ${k.ecu}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     if (conf != null) {
                         FlowRow(Modifier.padding(start = 48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

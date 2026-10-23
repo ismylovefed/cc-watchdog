@@ -99,7 +99,7 @@ class DashboardStore(private val prefs: SharedPreferences) {
             CanPids.BOOST to GaugeStyle.TREND, CanPids.VOLTAGE to GaugeStyle.NUMBER,
             CanPids.OUTSIDE to GaugeStyle.NUMBER, CanPids.FUEL to GaugeStyle.BAR,
             CanPids.ODOMETER to GaugeStyle.NUMBER, CanPids.DOORS to GaugeStyle.NUMBER,
-            CanPids.LIGHTS to GaugeStyle.NUMBER, CanPids.STEERING to GaugeStyle.NUMBER,
+            CanPids.STEERING to GaugeStyle.NUMBER,
         ).map { (pid, st) -> GaugeConf(CanPids.CAN_ECU, pid, st) }
 
         private val DEFAULT_STYLES = mapOf(

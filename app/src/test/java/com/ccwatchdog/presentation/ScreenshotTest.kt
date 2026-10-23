@@ -22,6 +22,7 @@ import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.Reading
 import com.ccwatchdog.obd.protocol.ReadingStatus
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.dp
 import org.junit.Rule
 import org.junit.Test
@@ -98,6 +99,54 @@ class ScreenshotTest {
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesDashboard() = shootDashboard("teyes_dashboard")
+
+    /** Все иконки приборов на одном листе — проверка единого размера и читаемости. */
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun gaugeIcons() {
+        val pids = com.ccwatchdog.obd.protocol.Pids.all.keys.sorted()
+        rule.setContent {
+            WatchdogTheme {
+                androidx.compose.foundation.layout.FlowRow(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                ) {
+                    pids.forEach { pid ->
+                        Box(
+                            Modifier.size(56.dp).background(MaterialTheme.colorScheme.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(12.dp)),
+                            contentAlignment = androidx.compose.ui.Alignment.Center,
+                        ) {
+                            androidx.compose.material3.Icon(com.ccwatchdog.presentation.components.GaugeIcons.forPid(pid), null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+                        }
+                    }
+                }
+            }
+        }
+        save("gauge_icons")
+    }
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesCanDashboard() {
+        val now = 100_000L
+        val P = com.ccwatchdog.obd.protocol.CanPids
+        val gauges = listOf(
+            P.RPM to GaugeStyle.DIAL, P.SPEED to GaugeStyle.DIAL, P.SELECTOR to GaugeStyle.NUMBER,
+            P.OIL to GaugeStyle.BAR, P.BOOST to GaugeStyle.TREND, P.DOORS to GaugeStyle.NUMBER,
+        ).map { (pid, st) -> GaugeConf(P.CAN_ECU, pid, st) }
+        val values = mapOf(P.RPM to 2350.0, P.SPEED to 64.0, P.SELECTOR to 5.0, P.OIL to 95.0, P.BOOST to 1.32, P.DOORS to 0.0)
+        val readings = values.map { (pid, v) -> ReadKey(P.CAN_ECU, pid) to Reading(pid, v, now - 200, ReadingStatus.OK, now - 200, null, P.CAN_ECU) }.toMap()
+        val history = mapOf(ReadKey(P.CAN_ECU, P.BOOST) to (0 until 40).map { ChartPoint(now - 40_000 + it * 1000L, 1.0 + (it % 9) * 0.08) })
+        val live = LiveState(Discovery(), readings, history, polling = true, addressing = null)
+        rule.setContent {
+            WatchdogTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                    DashboardPageView(DashPage("c", "Шина CAN", P.CAN_ECU, gauges), live, now) {}
+                }
+            }
+        }
+        save("teyes_can_dashboard")
+    }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun phoneDashboard() = shootDashboard("phone_dashboard")

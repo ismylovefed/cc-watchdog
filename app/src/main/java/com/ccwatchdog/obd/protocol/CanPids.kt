@@ -21,7 +21,6 @@ object CanPids {
     const val FUEL = 0xC00A
     const val ODOMETER = 0xC00B
     const val DOORS = 0xC00C
-    const val LIGHTS = 0xC00D
     const val STEERING = 0xC00E
 
     /** 0x359 b7 биты 4–7 (GWB_Info_Waehlhebel). Сверено: P R N D S (запись P R N D S S D N R P). */
@@ -45,32 +44,25 @@ object CanPids {
         return if (open.isEmpty()) "закрыты" else "открыто: " + open.joinToString(", ")
     }
 
-    /** Маска света, собранная из 0x470: 1 габариты, 2 ближний, 4 ПТФ, 8 задний ПТФ, 16 дальний, 32 ДХО. */
-    fun lightsText(v: Double): String {
-        val m = v.toInt()
-        val on = listOf(1 to "габариты", 2 to "ближний", 4 to "ПТФ", 8 to "задний ПТФ", 16 to "дальний", 32 to "ДХО")
-            .filter { (bit, _) -> m and bit != 0 }.map { it.second }
-        return if (on.isEmpty()) "выключен" else on.joinToString(", ")
-    }
-
     private fun def(pid: Int, name: String, unit: String, decimals: Int, can: String, verified: Boolean, text: ((Double) -> String)? = null) =
         PidDef(pid, name, unit, 0, decimals, { it[0].toDouble() }, text, canId = can, verified = verified)
 
+    // Масло, наддув, топливо, пробег, двери, руль подтверждены владельцем по сборке 03:12 (23.10.2026).
+    // Свет (0x470 б5/б7) на машине не совпал — убран.
     val defs = listOf(
-        def(RPM, "Обороты (шина)", "об/мин", 0, "35B", true),
-        def(SPEED, "Скорость (шина)", "км/ч", 1, "351", true),
+        def(RPM, "Обороты", "об/мин", 0, "35B", true),
+        def(SPEED, "Скорость", "км/ч", 1, "351", true),
         def(SELECTOR, "Селектор DSG", "", 0, "359", true, ::selectorText),
         def(BRAKE, "Педаль тормоза", "", 0, "35B", true) { if (it > 0) "нажата" else "отпущена" },
-        def(COOLANT, "Охлаждающая жидкость (шина)", "°C", 0, "35B", true),
+        def(COOLANT, "Охлаждающая жидкость", "°C", 0, "35B", true),
         def(VOLTAGE, "Напряжение бортсети", "В", 2, "571", true),
         def(OUTSIDE, "Наружная температура", "°C", 1, "527", true),
-        def(OIL, "Температура масла", "°C", 0, "555", false),
-        def(BOOST, "Давление наддува (абс.)", "бар", 2, "555", false),
-        def(FUEL, "Топливо в баке", "л", 0, "621", false),
-        def(ODOMETER, "Пробег", "км", 0, "65D", false),
-        def(DOORS, "Двери", "", 0, "470", false, ::doorsText),
-        def(LIGHTS, "Свет", "", 0, "470", false, ::lightsText),
-        def(STEERING, "Угол руля", "°", 1, "3C3", false),
+        def(OIL, "Температура масла", "°C", 0, "555", true),
+        def(BOOST, "Давление наддува", "бар", 2, "555", true),
+        def(FUEL, "Топливо в баке", "л", 0, "621", true),
+        def(ODOMETER, "Пробег", "км", 0, "65D", true),
+        def(DOORS, "Двери", "", 0, "470", true, ::doorsText),
+        def(STEERING, "Угол руля", "°", 1, "3C3", true),
     )
 
     val ALL = defs.map { it.pid }.toSet()
@@ -88,7 +80,6 @@ object CanPids {
         FUEL to "CAN 621: б3 & 0x7F, л (127 — ошибка)",
         ODOMETER to "CAN 65D: б1 + б2·256 + (б3 & 0x0F)·65536, км",
         DOORS to "CAN 470: б1 биты 0–5",
-        LIGHTS to "CAN 470: б5.0 габариты, б5.3 ближний, б5.4 ПТФ, б7.5 задний ПТФ, б7.6 дальний, б7.7 ДХО",
         STEERING to "CAN 3C3: (б0 + (б1 & 0x7F)·256) · 0.04375, знак б1.7",
     )
 
