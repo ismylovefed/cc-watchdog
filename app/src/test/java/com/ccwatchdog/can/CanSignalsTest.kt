@@ -42,13 +42,13 @@ class CanSignalsTest {
         assertEquals(1.0, e.v(CanPids.BOOST), 1e-9)
     }
 
-    @Test fun fuelOdometerDoorsLights() {
+    @Test fun fuelOdometerDoors() {
         val s = CanSignals()
         assertEquals(33.0, s.decode(f(0x621, "00 4D 28 21 00 0D 00")).v(CanPids.FUEL), 1e-9)
         assertEquals(187362.0, s.decode(f(0x65D, "75 E2 DB F2 F7 0F 22 17")).v(CanPids.ODOMETER), 1e-9)
         val l = s.decode(f(0x470, "00 01 00 1A 10 09 00 40"))
         assertEquals("открыто: водитель", CanPids.doorsText(l.v(CanPids.DOORS)))
-        assertEquals("габариты, ближний, дальний", CanPids.lightsText(l.v(CanPids.LIGHTS)))
+        assertEquals(1, l.size) // свет из 0x470 больше не расшифровывается
     }
 
     @Test fun steeringSign() {

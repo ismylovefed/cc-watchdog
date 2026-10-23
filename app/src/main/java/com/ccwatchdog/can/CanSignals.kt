@@ -34,19 +34,7 @@ class CanSignals {
             }
             0x621 -> if (has(3) && (d[3] and 0x7F) != 127) out += CanPids.FUEL to (d[3] and 0x7F).toDouble()
             0x65D -> if (has(3)) out += CanPids.ODOMETER to (d[1] or (d[2] shl 8) or ((d[3] and 0x0F) shl 16)).toDouble()
-            0x470 -> {
-                if (has(1)) out += CanPids.DOORS to (d[1] and 0x3F).toDouble()
-                if (has(7)) {
-                    var m = 0
-                    if (d[5] and 0x01 != 0) m = m or 1
-                    if (d[5] and 0x08 != 0) m = m or 2
-                    if (d[5] and 0x10 != 0) m = m or 4
-                    if (d[7] and 0x20 != 0) m = m or 8
-                    if (d[7] and 0x40 != 0) m = m or 16
-                    if (d[7] and 0x80 != 0) m = m or 32
-                    out += CanPids.LIGHTS to m.toDouble()
-                }
-            }
+            0x470 -> if (has(1)) out += CanPids.DOORS to (d[1] and 0x3F).toDouble()
             0x3C3 -> if (has(1)) {
                 val mag = (d[0] or ((d[1] and 0x7F) shl 8)) * 0.04375
                 out += CanPids.STEERING to if (d[1] and 0x80 != 0) -mag else mag
