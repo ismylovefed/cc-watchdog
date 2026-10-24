@@ -113,13 +113,18 @@ fun GroupsSection(ready: Boolean, vm: GroupsViewModel = viewModel()) {
 
         if (ui.resultsAddress == 0x02) {
             val (k1, k2) = KwpGroups.clutchReserve(ui.results)
+            val (g1, g2) = KwpGroups.clutchGap(ui.results)
+            fun mm(v: Double?) = v?.let { "%.1f мм".format(it) } ?: "—"
             if (k1 != null || k2 != null) {
-                Text(
-                    "Остаток сцеплений: K1 ${k1?.let { "%.2f мм".format(it) } ?: "—"} · K2 ${k2?.let { "%.2f мм".format(it) } ?: "—"}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = c.live,
-                )
-                Text("По SSP 94 (97.2−96.3 / 117.2−116.3), норма больше 1 мм. На этой машине ещё не сверено.", style = MaterialTheme.typography.bodySmall, color = c.unverified)
+                Text("Запас хода сцеплений: K1 ${mm(k1)} · K2 ${mm(k2)}", style = MaterialTheme.typography.titleMedium, color = c.live)
+                Text("97.2−96.3 / 117.2−116.3, норма больше 1 мм.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (g1 != null || g2 != null) {
+                Text("Зазор: K1 ${mm(g1)} · K2 ${mm(g2)}", style = MaterialTheme.typography.titleMedium, color = c.live)
+                Text("95.1−97.1 / 115.1−117.1, норма больше 2 мм.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (k1 != null || k2 != null || g1 != null || g2 != null) {
+                Text("Нормы и порядок расчёта — Škoda SSP 94. Сверьте с VAG-COM / VAGLauncher.", style = MaterialTheme.typography.bodySmall, color = c.unverified)
             }
         }
 
