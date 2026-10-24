@@ -1,0 +1,30 @@
+package com.ccwatchdog.vag
+
+/**
+ * Код ошибки KWP2000 блока VW: 2 байта — номер VAG (как в VAG-COM, 5 цифр), [status] — байт статуса.
+ * Для номеров 16384–17383 есть общеизвестное соответствие P0000–P0999 (номер − 16384, например 16684 = P0300);
+ * для остальных P-код не выводится — номер VAG показывается как есть.
+ */
+data class KwpDtc(val vag: Int, val status: Int) {
+    val number: String get() = "%05d".format(vag)
+    val pCode: String? get() = if (vag in 16384..17383) "P%04d".format(vag - 16384) else null
+    val raw: String get() = "%02X %02X %02X".format(vag shr 8, vag and 0xFF, status)
+}
+
+sealed interface KwpDtcRead {
+    data class Ok(val codes: List<KwpDtc>) : KwpDtcRead
+    data class Negative(val code: Int) : KwpDtcRead
+    data class Failed(val reason: String) : KwpDtcRead
+}
+
+object KwpDtcs {
+    /** `58 <число> (hi lo статус)×число`; `7F 18 xx` — отказ. */
+    fun parse(msg: IntArray?): KwpDtcRead = when {
+        msg == null || msg.isEmpty() -> KwpDtcRead.Failed("нет ответа")
+        msg[0] == 0x7F && msg.size >= 3 -> KwpDtcRead.Negative(msg[2])
+        msg[0] == 0x58 && msg.size >= 2 -> KwpDtcRead.Ok(
+            msg.drop(2).chunked(3).filter { it.size == 3 && !(it[0] == 0 && it[1] == 0) }.map { KwpDtc((it[0] shl 8) or it[1], it[2]) },
+        )
+        else -> KwpDtcRead.Failed("неожиданный ответ: " + msg.joinToString(" ") { "%02X".format(it) })
+    }
+}

@@ -1,5 +1,6 @@
 package com.ccwatchdog.presentation.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.ccwatchdog.domain.SupportStatus
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.setValue
 import com.ccwatchdog.presentation.components.EmptyState
 import com.ccwatchdog.presentation.components.Panel
 import com.ccwatchdog.presentation.components.StatusChip
@@ -38,23 +41,78 @@ private val codingSections = listOf(
     "Сервисные функции",
 )
 
+/**
+ * Кодирование, шаг 1: только чтение и резервные копии (блоки 08 и 17, UDS 22 0600).
+ * Изменение кодирования — отдельным этапом, по каждому изменению с подтверждением владельца.
+ */
 @Composable
 fun CodingScreen() {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            "Показываются только функции, подтверждённые на блоках этой машины. Пока подтверждённых нет.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 300.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(codingSections) { title ->
-                Panel(Modifier.fillMaxWidth().heightIn(min = 120.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
-                    Text("Функций: 0", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.ccwatchdog.WatchdogApp
+    val session by app.session.state.collectAsStateWithLifecycle()
+    val backups by app.coding.list.collectAsStateWithLifecycle()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var busy by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var errors by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<String>>(emptyList()) }
+    val c = LocalStatusColors.current
+    val fmt = androidx.compose.runtime.remember { java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()) }
+    val modules = com.ccwatchdog.vag.VagModules.ALL.filter { it.address in com.ccwatchdog.vag.CodingReader.ALLOWED }
+
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Panel(Modifier.fillMaxWidth()) {
+            Text("Кодирование блоков — только чтение", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Читается текущее кодирование климата (08) и приборной панели (17) и сохраняется резервной копией с датой. " +
+                    "В блоки ничего не записывается. Изменение кодирования — следующим этапом и только с вашим подтверждением каждого изменения.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            androidx.compose.material3.Button(
+                onClick = {
+                    busy = true
+                    errors = emptyList()
+                    scope.launch {
+                        val errs = mutableListOf<String>()
+                        app.liveData.exclusive { proto ->
+                            modules.forEach { m ->
+                                com.ccwatchdog.vag.CodingReader(proto).read(m)
+                                    .onSuccess { app.coding.add(com.ccwatchdog.vag.CodingBackup(m.address, System.currentTimeMillis(), it)) }
+                                    .onFailure { e -> errs += "${m.label}: ${e.message}" }
+                            }
+                        } ?: errs.add("нет связи с адаптером")
+                        errors = errs
+                        busy = false
+                    }
+                },
+                enabled = !busy && session.phase == com.ccwatchdog.obd.Phase.READY,
+                modifier = Modifier.heightIn(min = 56.dp),
+            ) { Text(if (busy) "Чтение…" else "Прочитать кодирование 08 и 17") }
+            errors.forEach { Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium) }
+        }
+        modules.forEach { m ->
+            val list = backups.filter { it.address == m.address }
+            Panel(Modifier.fillMaxWidth()) {
+                Text(m.label, style = MaterialTheme.typography.titleLarge)
+                val last = list.firstOrNull()
+                if (last == null) {
+                    Text("Ещё не читалось.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text("Текущее (${fmt.format(java.util.Date(last.at))}), ${last.bytes.size} байт:", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(last.hex, fontFamily = com.ccwatchdog.presentation.theme.GaugeFont, style = MaterialTheme.typography.titleMedium, color = c.live)
+                    // Побитно — чтобы сравнить с описаниями в инструкциях (Long Coding Helper в VAG-COM).
+                    last.bytes.forEachIndexed { i, b ->
+                        Text(
+                            "байт %2d: %02X = %s".format(i, b, (7 downTo 0).joinToString(" ") { bit -> if (b and (1 shl bit) != 0) "1" else "0" }),
+                            fontFamily = com.ccwatchdog.presentation.theme.GaugeFont,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (list.size > 1) {
+                        Text("Резервные копии: ${list.size}", style = MaterialTheme.typography.titleSmall)
+                        list.drop(1).take(5).forEach { b ->
+                            Text("${fmt.format(java.util.Date(b.at))}: ${b.hex}" + if (b.bytes != last.bytes) " — отличается" else "", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                 }
             }
         }
@@ -64,8 +122,36 @@ fun CodingScreen() {
 @Composable
 fun SettingsScreen() {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        BehaviorPanel()
         AlertSettingsPanel()
         OtherSettings()
+    }
+}
+
+@Composable
+private fun BehaviorPanel() {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.ccwatchdog.WatchdogApp
+    val b by app.behavior.behavior.collectAsStateWithLifecycle()
+    Panel(Modifier.fillMaxWidth()) {
+        Text("Автоматически", style = MaterialTheme.typography.titleLarge)
+        ToggleRow("Подключаться при запуске", "К последнему адаптеру, как только открыто приложение", b.autoConnect, app.behavior::setAutoConnect)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        ToggleRow(
+            "Записывать поездку",
+            "Старт — едем быстрее 5 км/ч 10 с; стоп — стоим 5 минут. Ручную запись не останавливает.",
+            b.autoRecord, app.behavior::setAutoRecord,
+        )
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, hint: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { onChange(!value) }, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.material3.Switch(value, onChange, colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary))
     }
 }
 

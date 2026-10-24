@@ -1,0 +1,98 @@
+package com.ccwatchdog.vag
+
+import com.ccwatchdog.data.AutoTripLogic
+import com.ccwatchdog.data.PullMath
+import com.ccwatchdog.logging.ExchangeLog
+import com.ccwatchdog.obd.Phase
+import com.ccwatchdog.obd.elm.AdapterProtocol
+import com.ccwatchdog.obd.elm.AdapterResponse
+import com.ccwatchdog.obd.elm.InitReport
+import com.ccwatchdog.obd.elm.InitStep
+import com.ccwatchdog.obd.protocol.CanPids
+import com.ccwatchdog.obd.protocol.ReadKey
+import com.ccwatchdog.obd.protocol.Reading
+import com.ccwatchdog.obd.protocol.ReadingStatus
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DtcAndCodingTest {
+    private val log = ExchangeLog(clock = { 0L })
+
+    @Test fun kwpDtcParseAndPCodeOnlyWhereKnown() {
+        val r = KwpDtcs.parse(intArrayOf(0x58, 2, 0x41, 0x2C, 0x23, 0x46, 0x2D, 0x24)) as KwpDtcRead.Ok
+        assertEquals("16684", r.codes[0].number)
+        assertEquals("P0300", r.codes[0].pCode) // 16684 − 16384
+        assertNull(r.codes[1].pCode) // 17965 — вне P0, номер VAG как есть
+        assertEquals(KwpDtcRead.Ok(emptyList()), KwpDtcs.parse(intArrayOf(0x58, 0)))
+        assertEquals(KwpDtcRead.Negative(0x11), KwpDtcs.parse(intArrayOf(0x7F, 0x18, 0x11)))
+    }
+
+    @Test fun onlyReadDtcIsAllowedNotClear() {
+        assertTrue(Tp20GroupReader.allowed(Tp20GroupReader.READ_DTC))
+        assertFalse(Tp20GroupReader.allowed(listOf(0x14, 0xFF, 0x00))) // стирание
+        assertFalse(Tp20GroupReader.allowed(listOf(0x18, 0x00, 0xFF, 0x00)))
+    }
+
+    @Test fun readsDtcsThroughTp20() = runTest {
+        val ecu = FakeTp20Ecu(0x02) { req -> if (req == Tp20GroupReader.READ_DTC) listOf(0x58, 1, 0x48, 0x81, 0x24) else listOf(0x7F, req[0], 0x11) }
+        val r = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { it.readDtcs() }.getOrThrow() as KwpDtcRead.Ok
+        assertEquals(1, r.codes.size)
+        assertEquals(listOf(Tp20GroupReader.READ_DTC), ecu.kwp)
+    }
+
+    private fun speed(v: Double, at: Long) = mapOf(ReadKey(CanPids.CAN_ECU, CanPids.SPEED) to Reading(CanPids.SPEED, v, at, ReadingStatus.OK, at, null, CanPids.CAN_ECU))
+
+    @Test fun autoTripStartsAfter10sMovingAndStopsOnlyItsOwnAfter5min() {
+        var t = 0L
+        val l = AutoTripLogic { t }
+        assertEquals(AutoTripLogic.Action.NONE, l.step(Phase.READY, speed(30.0, t), recording = false, enabled = true))
+        t = 9_000
+        assertEquals(AutoTripLogic.Action.NONE, l.step(Phase.READY, speed(30.0, t), false, true))
+        t = 10_000
+        assertEquals(AutoTripLogic.Action.START, l.step(Phase.READY, speed(30.0, t), false, true))
+        t = 20_000
+        assertEquals(AutoTripLogic.Action.NONE, l.step(Phase.READY, speed(0.0, t), true, true))
+        t = 20_000 + AutoTripLogic.STOP_MS
+        assertEquals(AutoTripLogic.Action.STOP, l.step(Phase.READY, speed(0.0, t), true, true))
+        // Ручную запись (начатую не автоматом) не останавливает.
+        val manual = AutoTripLogic { t }
+        manual.step(Phase.READY, speed(0.0, t), true, true)
+        t += AutoTripLogic.STOP_MS + 1000
+        assertEquals(AutoTripLogic.Action.NONE, manual.step(Phase.READY, speed(0.0, t), true, true))
+        // Выключено — ничего.
+        assertEquals(AutoTripLogic.Action.NONE, AutoTripLogic { t }.step(Phase.READY, speed(50.0, t), false, false))
+    }
+
+    @Test fun pullSummaryCountsWideOpenSegments() {
+        val spec = listOf(0L to 300.0, 1L to 2000.0, 2L to 2100.0, 3L to 250.0, 4L to 1900.0)
+        val p = PullMath.summary(spec, listOf(2L to 1980.0, 4L to 1700.0), listOf(120.0, 440.0), listOf(0.0, -2.3), listOf(6200.0))!!
+        assertEquals(2, p.count)
+        assertEquals(1980.0, p.maxActualMbar!!, 1e-9)
+        assertEquals(440.0, p.maxDeficitMbar!!, 1e-9)
+        assertEquals(2.3, p.maxKnockDeg!!, 1e-9)
+    }
+
+    @Test fun codingReadOnlyFromAllowedBlocks() = runTest {
+        val sent = mutableListOf<String>()
+        val proto = object : AdapterProtocol {
+            override suspend fun initialize(onStep: (InitStep) -> Unit) = InitReport(emptyList(), true, null, null, true, null, true)
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse {
+                sent += command
+                return when {
+                    command.startsWith("AT") -> AdapterResponse.Lines(listOf("OK"), "OK")
+                    command == "220600" -> AdapterResponse.Lines(listOf("77E 06 62 06 00 01 0C 00"), "")
+                    else -> AdapterResponse.NoData
+                }
+            }
+        }
+        val m = VagModules.ALL.first { it.address == 0x17 }
+        assertEquals(listOf(0x01, 0x0C, 0x00), CodingReader(proto).read(m).getOrThrow())
+        assertFalse(sent.any { it.startsWith("2E") }) // записи нет
+        val abs = VagModules.ALL.first { it.address == 0x03 }
+        assertTrue(runCatching { CodingReader(proto).read(abs) }.exceptionOrNull() is IllegalArgumentException)
+    }
+}

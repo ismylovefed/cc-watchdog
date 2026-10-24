@@ -193,6 +193,13 @@ class ScreenshotTest {
     fun tabletDsg() = shoot("tablet_dsg", WindowWidthSizeClass.Expanded, Destination.Dsg)
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesCoding() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<com.ccwatchdog.WatchdogApp>()
+        app.coding.add(com.ccwatchdog.vag.CodingBackup(0x17, 1_700_000_000_000, listOf(0x01, 0x0C, 0x00, 0x8A, 0x10)))
+        shoot("teyes_coding", WindowWidthSizeClass.Expanded, Destination.Coding)
+    }
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesSettings() = shoot("teyes_settings", WindowWidthSizeClass.Expanded, Destination.Settings)
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")

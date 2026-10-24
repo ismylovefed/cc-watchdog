@@ -13,6 +13,8 @@ import com.ccwatchdog.domain.ChartPoint
 import com.ccwatchdog.data.TripMath
 import com.ccwatchdog.data.TripStats
 import com.ccwatchdog.obd.protocol.CanPids
+import com.ccwatchdog.obd.protocol.TpPids
+import com.ccwatchdog.data.PullMath
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +29,7 @@ data class SessionDetail(
     val trip: TripStats? = null,
     /** Откуда скорость: «шина CAN» / «OBD». */
     val speedSource: String? = null,
+    val pulls: com.ccwatchdog.data.PullSummary? = null,
 )
 
 class HistoryViewModel(app: Application) : AndroidViewModel(app) {
@@ -54,7 +57,15 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
             val odo = if (CanPids.ODOMETER in okPids) dao.series(id, CanPids.ODOMETER).mapNotNull { it.value } else emptyList()
             val end = s.endedAtMillis ?: dao.lastSampleTime(id)
             val trip = TripMath.stats(speed, odo, end?.let { it - s.startedAtMillis })
-            _detail.value = SessionDetail(s, stats, pid, pid?.let { chart(id, it) }.orEmpty(), trip, source)
+            // Разгоны — если в записи были группы двигателя (вкладка «Наддув и откаты»).
+            suspend fun pts(p: Int) = if (p in okPids) dao.series(id, p).mapNotNull { smp -> smp.value?.let { smp.timestamp to it } } else emptyList()
+            val pulls = PullMath.summary(
+                pts(TpPids.pid(115, 3)), pts(TpPids.pid(115, 4)),
+                pts(TpPids.pid(115, TpPids.BOOST_DEFICIT)).map { it.second },
+                (1..4).flatMap { pts(TpPids.pid(20, it)) }.map { it.second },
+                pts(TpPids.pid(115, 1)).map { it.second },
+            )
+            _detail.value = SessionDetail(s, stats, pid, pid?.let { chart(id, it) }.orEmpty(), trip, source, pulls)
         }
     }
 

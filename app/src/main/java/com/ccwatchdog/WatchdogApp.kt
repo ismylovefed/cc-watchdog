@@ -42,6 +42,37 @@ class WatchdogApp : Application() {
         com.ccwatchdog.vag.GroupLiveSource(appScope, liveData, exchangeLog).start()
         dashboards.ensureTpPages()
         alerts.start()
+        startBackgroundJobs()
+        // Автозапись поездки: раз в секунду смотрим скорость и связь.
+        appScope.launch {
+            val logic = com.ccwatchdog.data.AutoTripLogic()
+            while (true) {
+                kotlinx.coroutines.delay(1000)
+                val action = logic.step(session.state.value.phase, liveData.state.value.readings, recorder.state.value.active, behavior.behavior.value.autoRecord)
+                when (action) {
+                    com.ccwatchdog.data.AutoTripLogic.Action.START -> { exchangeLog.info("автозапись: поехали — старт"); recorder.start("Поездка (авто)") }
+                    com.ccwatchdog.data.AutoTripLogic.Action.STOP -> { exchangeLog.info("автозапись: стоим 5 мин — стоп"); recorder.stop() }
+                    com.ccwatchdog.data.AutoTripLogic.Action.NONE -> Unit
+                }
+            }
+        }
+    }
+
+    val behavior by lazy { com.ccwatchdog.data.BehaviorStore(getSharedPreferences("behavior", Context.MODE_PRIVATE)) }
+
+    /** Автоподключение при открытии приложения: к последнему адаптеру, если связи ещё нет. */
+    fun autoConnect() {
+        if (!behavior.behavior.value.autoConnect) return
+        val s = session.state.value
+        if (s.phase != com.ccwatchdog.obd.Phase.IDLE && s.phase != com.ccwatchdog.obd.Phase.FAILED) return
+        val prefs = getSharedPreferences("connection", Context.MODE_PRIVATE)
+        val address = prefs.getString("last_adapter_address", null) ?: return
+        val kind = runCatching { TransportKind.valueOf(prefs.getString("last_adapter_kind", null) ?: "") }.getOrDefault(TransportKind.UNKNOWN)
+        exchangeLog.info("автоподключение к запомненному адаптеру")
+        session.connect(com.ccwatchdog.obd.transport.AdapterDevice(prefs.getString("last_adapter_name", null), address, kind))
+    }
+
+    private fun startBackgroundJobs() {
         // Новые блоки после обнаружения получают свой экран приборов.
         appScope.launch { liveData.state.map { it.discovery }.distinctUntilChanged().collect { dashboards.ensureForDiscovery(it) } }
         // Когда шина CAN впервые открыта — экран с её подтверждёнными сигналами.
@@ -121,6 +152,8 @@ class WatchdogApp : Application() {
     val dashboards by lazy { DashboardStore(getSharedPreferences("dashboards", Context.MODE_PRIVATE)) }
 
     val vehicle by lazy { com.ccwatchdog.data.VehicleStore(getSharedPreferences("vehicle", Context.MODE_PRIVATE)) }
+
+    val coding by lazy { com.ccwatchdog.vag.CodingStore(getSharedPreferences("coding", Context.MODE_PRIVATE)) }
 
     val refuels by lazy { com.ccwatchdog.data.RefuelStore(getSharedPreferences("fuel", Context.MODE_PRIVATE)) }
 

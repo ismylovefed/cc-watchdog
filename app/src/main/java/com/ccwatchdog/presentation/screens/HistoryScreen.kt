@@ -175,6 +175,13 @@ private fun SessionDetailView(vm: HistoryViewModel, d: SessionDetail, onBack: ()
                 t.maxSpeedKmh?.let { InfoLine("Максимальная скорость", "%.0f км/ч".format(it)) }
                 if (t.distanceKm == null && t.odometerKm == null) InfoLine("Расстояние", "нет данных скорости в записи (поставьте скорость на экран «Приборы» или слушайте шину CAN)")
             }
+            d.pulls?.let { p ->
+                InfoLine("Разгоны (полный газ)", if (p.count > 0) "${p.count}" else "не было")
+                p.maxActualMbar?.let { InfoLine("Наддув макс.", "%.0f мбар абс.".format(it)) }
+                p.maxDeficitMbar?.let { InfoLine("Недобор макс.", "%.0f мбар".format(it)) }
+                p.maxKnockDeg?.let { InfoLine("Откат макс.", "%.1f°".format(it)) }
+                p.maxRpm?.let { InfoLine("Обороты макс.", "%.0f".format(it)) }
+            }
             if (s.interrupted) InfoLine("Состояние", "прервана (без «Стоп»)")
             if (s.comment != null) InfoLine("Комментарий", s.comment)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

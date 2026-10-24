@@ -156,6 +156,22 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         return r
     }
 
+    /** Ошибки блока (KWP 18). При отказе — один раз стандартная сессия 10 89 и повтор, как для групп. */
+    suspend fun readDtcs(): KwpDtcRead {
+        keepAlive()
+        var msg = request(READ_DTC)
+        if (msg != null && msg.size >= 3 && msg[0] == 0x7F && !sessionTried) {
+            sessionTried = true
+            val s = request(listOf(0x10, 0x89))
+            if (s != null && s.firstOrNull() == 0x50) msg = request(READ_DTC)
+        }
+        return when {
+            broken -> KwpDtcRead.Failed("ответ пришёл не целиком")
+            lostFrame -> KwpDtcRead.Failed("кадр потерян (помехи связи)")
+            else -> KwpDtcs.parse(msg)
+        }
+    }
+
     private fun parseOrIncomplete(group: Int, msg: IntArray?): GroupRead = when {
         broken -> GroupRead.Failed(group, "ответ пришёл не целиком")
         lostFrame -> GroupRead.Failed(group, "кадр потерян (помехи связи)")
@@ -183,7 +199,11 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         val frame = dataFrame(txSeq, kwp)
         txSeq = (txSeq + 1) and 0x0F
         // Быстрый блок: группа двигателя — 26 байт = подтверждение + 4 кадра; дальше — выученное число.
-        val first = if (fast) expected[kwp] ?: if (kwp[0] == 0x21) 5 else 2 else BURST
+        // Длина ответа на чтение ошибок заранее неизвестна — ждём с запасом.
+        val first = when {
+            !fast || kwp == READ_DTC -> BURST
+            else -> expected[kwp] ?: if (kwp[0] == 0x21) 5 else 2
+        }
         var resp = tx(frame, first)
         val data = mutableListOf<Int>()
         repeat(12) {
@@ -300,8 +320,11 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         /** Двигатель и коробка — согласие владельца 24.10.2026. */
         val ALLOWED_MODULES = setOf(0x01, 0x02)
 
-        /** Только чтение группы и стандартная сессия. */
-        fun allowed(kwp: List<Int>) = (kwp.size == 2 && kwp[0] == 0x21 && kwp[1] in 1..255) || kwp == listOf(0x10, 0x89)
+        /** Чтение ошибок KWP 18 02 FF 00 (все коды, любой статус) — разрешено владельцем 24.10.2026, без стирания (14). */
+        val READ_DTC = listOf(0x18, 0x02, 0xFF, 0x00)
+
+        /** Только чтение группы, чтение ошибок и стандартная сессия. */
+        fun allowed(kwp: List<Int>) = (kwp.size == 2 && kwp[0] == 0x21 && kwp[1] in 1..255) || kwp == listOf(0x10, 0x89) || kwp == READ_DTC
 
         /** Последний кадр сообщения (ждёт подтверждения): `1s LL LL KWP…`. */
         fun dataFrame(seq: Int, kwp: List<Int>) =

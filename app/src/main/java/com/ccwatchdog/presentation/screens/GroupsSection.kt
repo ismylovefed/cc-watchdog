@@ -125,9 +125,15 @@ fun GroupsSection(ready: Boolean, vm: GroupsViewModel = viewModel()) {
                 modifier = Modifier.heightIn(min = 56.dp),
             ) { Text("Отправить…") }
         }
-        if (ui.address == 0x01 && !ui.running) {
-            OutlinedButton(onClick = vm::checkFormulas, enabled = ready, modifier = Modifier.heightIn(min = 56.dp)) { Text("Сверить формулы с OBD (на холостых)") }
+        if (!ui.running) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = vm::readDtcs, enabled = ready, modifier = Modifier.heightIn(min = 56.dp)) { Text("Ошибки блока (как VAG-COM)") }
+                if (ui.address == 0x01) {
+                    OutlinedButton(onClick = vm::checkFormulas, enabled = ready, modifier = Modifier.heightIn(min = 56.dp)) { Text("Сверить формулы с OBD (на холостых)") }
+                }
+            }
         }
+        ui.dtcs?.let { (addr, r) -> DtcList(addr, r) }
         ui.progress?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.live) }
         ui.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.error) }
         ui.check?.let { rows ->
@@ -249,6 +255,17 @@ fun ClutchCard(ready: Boolean, vm: GroupsViewModel = viewModel()) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        // Тренд износа: запас хода по всем проверкам (старые слева).
+        if (history.size >= 2) {
+            val asc = history.reversed()
+            listOf("K1" to asc.map { com.ccwatchdog.domain.ChartPoint(it.at, it.k1Reserve) }, "K2" to asc.map { com.ccwatchdog.domain.ChartPoint(it.at, it.k2Reserve) })
+                .forEach { (name, pts) ->
+                    if (pts.count { it.value != null } >= 2) {
+                        Text("Запас хода $name по проверкам, мм", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        com.ccwatchdog.presentation.components.LineChart(pts, pts.first().t, { "%.1f".format(it) }, height = 96.dp, showAxes = true)
+                    }
+                }
+        }
         // Первая запись истории — это и есть показанная выше проверка.
         val past = history.drop(1)
         if (past.isNotEmpty()) {
@@ -265,6 +282,35 @@ fun ClutchCard(ready: Boolean, vm: GroupsViewModel = viewModel()) {
 }
 
 private fun mm(v: Double?) = v?.let { "%.1f мм".format(it) } ?: "—"
+
+/** Ошибки блока по KWP 18: номер VAG (и P-код, где соответствие известно), статус — байтом. */
+@Composable
+private fun DtcList(address: Int, r: com.ccwatchdog.vag.KwpDtcRead) {
+    val c = LocalStatusColors.current
+    Text("Ошибки блока %02X".format(address), style = MaterialTheme.typography.titleMedium)
+    when (r) {
+        is com.ccwatchdog.vag.KwpDtcRead.Ok ->
+            if (r.codes.isEmpty()) {
+                Text("Ошибок нет", style = MaterialTheme.typography.bodyLarge, color = c.ok)
+            } else {
+                r.codes.forEach { d ->
+                    val desc = d.pCode?.let { com.ccwatchdog.obd.protocol.DtcDescriptions.describe(it) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(d.number, fontFamily = GaugeFont, style = MaterialTheme.typography.titleMedium, color = c.error)
+                        Text(
+                            listOfNotNull(d.pCode, desc).joinToString(" — ").ifEmpty { "описание по номеру VAG не встроено" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("стат. %02X".format(d.status), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Text("Стирание ошибок здесь не делается.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        is com.ccwatchdog.vag.KwpDtcRead.Negative -> Text("Блок отказал: код %02X".format(r.code), color = c.unverified)
+        is com.ccwatchdog.vag.KwpDtcRead.Failed -> Text(r.reason, color = c.error)
+    }
+}
 
 @Composable
 private fun BoxValue(title: String, value: String, modifier: Modifier) {
