@@ -1,0 +1,186 @@
+package com.ccwatchdog.vag
+
+import com.ccwatchdog.logging.ExchangeLog
+import com.ccwatchdog.obd.elm.AdapterProtocol
+import com.ccwatchdog.obd.elm.AdapterResponse
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
+/**
+ * Чтение групп измерений (KWP 21 xx) по VW TP2.0 через ELM327 — «рецепт ELM»
+ * (docs/research/can-vag-research-2026-10-23.md, §3):
+ *  - `ATPB C0 01` + `ATSPB`: 11-бит ID, переменная длина кадра (без дополнения до 8 байт), 500 кбит/с;
+ *  - `ATCAF0`, `ATCFC0`: без форматирования ISO-TP и без своего Flow Control;
+ *  - `ATCRA` на ID ответа и цифра числа ожидаемых кадров в конце запроса — адаптер возвращает ответ сразу,
+ *    не дожидаясь тайм-аута (тайминги TP2.0 ~100 мс).
+ *
+ * Разрешено владельцем 24.10.2026: только блоки 01 и 02, только чтение групп `21 xx`, без записи и адаптаций.
+ * Кроме `21 xx` отправляется лишь `10 89` (стандартная диагностическая сессия) — один раз и только если блок
+ * отказал в чтении группы. Любой другой KWP-запрос отклоняется до отправки ([allowed]).
+ */
+class Tp20GroupReader(private val proto: AdapterProtocol, private val log: ExchangeLog, private val clock: () -> Long = System::currentTimeMillis) {
+
+    class Disconnected : Exception("связь с адаптером потеряна")
+
+    private var txSeq = 0
+    private var rxSeq: Int? = null
+    private var countDigit = true
+    private var sessionTried = false
+    private var lastTx = 0L
+
+    /** Что произошло при открытии канала — для отчёта. */
+    val trace = mutableListOf<String>()
+
+    /**
+     * Открывает канал, выполняет [block], всегда закрывает канал и возвращает адаптер в обычный режим.
+     * Ошибка открытия — [Result.failure] с понятным текстом.
+     */
+    suspend fun <T> session(address: Int, block: suspend (Tp20GroupReader) -> T): Result<T> {
+        require(address in ALLOWED_MODULES) { "блок %02X не разрешён".format(address) }
+        val saved = (proto.send("ATDPN", 2000, 1) as? AdapterResponse.Lines)?.lines?.firstOrNull()?.trim()?.takeIf { it.matches(Regex("A?[0-9A-C]")) } ?: "6"
+        var opened = false
+        try {
+            open(address)?.let { return Result.failure(IllegalStateException(it)) }
+            opened = true
+            return Result.success(block(this))
+        } catch (e: Disconnected) {
+            return Result.failure(e)
+        } finally {
+            withContext(NonCancellable) {
+                if (opened) runCatching { proto.send("A8", 2000, 0) }
+                for (c in listOf("ATCAF1", "ATCFC1", "ATAT1", "ATST32", "ATCRA", "ATSP$saved")) runCatching { proto.send(c, 2000, 1) }
+            }
+        }
+    }
+
+    /** null — канал открыт; иначе причина. */
+    private suspend fun open(address: Int): String? {
+        txSeq = 0
+        rxSeq = null
+        sessionTried = false
+        val setup = listOf("ATH1", "ATPBC001", "ATSPB", "ATCAF0", "ATCFC0", "ATAT0", "ATST19", "ATSH200", "ATCRA%03X".format(0x200 + address))
+        for (c in setup) {
+            val r = cmd(c)
+            if (r !is AdapterResponse.Lines) return "адаптер не принял $c (${Tp20Client.rawText(r)})".also { trace += it }
+        }
+        // Открытие канала: 7 байт, ровно столько уходит в шину благодаря переменной длине кадра.
+        var resp = tx("%02XC00010000301".format(address), 1)
+        if (Tp20Client.frames(resp).isEmpty()) resp = tx("%02XC00010000301".format(address), 1)
+        trace += "открытие канала: " + Tp20Client.rawText(resp)
+        val frame = Tp20Client.frames(resp).firstOrNull { it.size >= 2 && it[1] in 0xD0..0xDF }
+            ?: return "блок не ответил на открытие канала (${Tp20Client.rawText(resp)})"
+        val (tx, rx) = Tp20Client.parseSetup(frame) ?: return "блок отказал в канале: " + frame.joinToString(" ") { "%02X".format(it) }
+        trace += "канал: передача %03X, приём %03X".format(tx, rx)
+        log.info("TP2.0 %02X (ELM PB): tx=%03X rx=%03X".format(address, tx, rx))
+        for (c in listOf("ATSH%03X".format(tx), "ATCRA%03X".format(rx))) {
+            val r = cmd(c)
+            if (r !is AdapterResponse.Lines) return "адаптер не принял $c"
+        }
+        val params = tx("A00F8AFF32FF", 1)
+        trace += "параметры канала: " + Tp20Client.rawText(params)
+        if (Tp20Client.frames(params).none { it.firstOrNull() == 0xA1 }) return "параметры канала не подтверждены (${Tp20Client.rawText(params)})"
+        return null
+    }
+
+    /** Чтение одной группы; при отказе — один раз стандартная сессия 10 89 и повтор. */
+    suspend fun read(group: Int): GroupRead {
+        keepAlive()
+        var r = KwpGroups.parse(group, request(listOf(0x21, group), 4))
+        if (r is GroupRead.Negative && r.code != 0x12 && r.code != 0x31 && !sessionTried) {
+            sessionTried = true
+            val s = request(listOf(0x10, 0x89), 2)
+            trace += "сессия 10 89: " + (s?.joinToString(" ") { "%02X".format(it) } ?: "нет ответа")
+            if (s != null && s.firstOrNull() == 0x50) r = KwpGroups.parse(group, request(listOf(0x21, group), 4))
+        }
+        return r
+    }
+
+    /** Проверка канала A3 → A1, если с прошлой передачи прошло больше 0,5 с (иначе шлюз закроет канал). */
+    private suspend fun keepAlive() {
+        if (clock() - lastTx > 500) tx("A3", 1)
+    }
+
+    /** Один KWP-запрос и сборка ответа с подтверждениями. [expect] — ожидаемое число кадров (подтверждение + данные). */
+    private suspend fun request(kwp: List<Int>, expect: Int): IntArray? {
+        check(allowed(kwp)) { "запрос не разрешён: $kwp" }
+        val frame = dataFrame(txSeq, kwp)
+        txSeq = (txSeq + 1) and 0x0F
+        var resp = tx(frame, expect)
+        val data = mutableListOf<Int>()
+        var received = 0
+        repeat(12) {
+            var needAck: Int? = null
+            var last = false
+            for (f in Tp20Client.frames(resp)) {
+                if (f.isEmpty()) continue
+                val op = f[0] shr 4
+                val seq = f[0] and 0x0F
+                when {
+                    f[0] == 0xA8 -> { trace += "блок закрыл канал"; return null }
+                    op in 0x0..0x3 -> {
+                        // Повтор уже принятого кадра (наше подтверждение опоздало) — пропускаем.
+                        val exp = rxSeq
+                        if (exp != null && seq != exp) continue
+                        rxSeq = (seq + 1) and 0x0F
+                        data += f.drop(1)
+                        received++
+                        if (op == 0x0 || op == 0x1) needAck = rxSeq
+                        if (op == 0x1 || op == 0x3) last = true
+                    }
+                }
+            }
+            if (last) {
+                needAck?.let { tx("B%X".format(it), 1) }
+                val msg = Tp20Client.assemble(data)
+                // 7F xx 78 — «ответ готовится»: ждём настоящий.
+                if (msg != null && msg.size >= 3 && msg[0] == 0x7F && msg[2] == 0x78) {
+                    data.clear()
+                    received = 0
+                    resp = tx("A3", 3)
+                    return@repeat
+                }
+                return msg
+            }
+            val remaining = remainingFrames(data, received)
+            resp = if (needAck != null) tx("B%X".format(needAck), remaining) else tx("A3", 1 + remaining)
+        }
+        return Tp20Client.assemble(data)
+    }
+
+    /** Сколько кадров данных ещё придёт: длина — первые 2 байта сообщения, по 7 байт в кадре. */
+    private fun remainingFrames(data: List<Int>, received: Int): Int {
+        if (data.size < 2) return 1
+        val total = ((data[0] shl 8 or data[1]) + 2 + 6) / 7
+        return (total - received).coerceIn(1, 15)
+    }
+
+    /** Кадр в шину; с цифрой числа ответов, если адаптер её понимает. */
+    private suspend fun tx(hex: String, expect: Int): AdapterResponse {
+        lastTx = clock()
+        if (countDigit) {
+            val r = cmd(hex + "%X".format(expect.coerceIn(1, 15)))
+            if (r !is AdapterResponse.Error || !r.message.contains("не распознана")) return r
+            countDigit = false
+            trace += "адаптер не принимает цифру числа ответов — без неё"
+        }
+        return cmd(hex)
+    }
+
+    private suspend fun cmd(c: String): AdapterResponse {
+        val r = proto.send(c, 3000, 0)
+        if (r is AdapterResponse.Disconnected) throw Disconnected()
+        return r
+    }
+
+    companion object {
+        /** Двигатель и коробка — согласие владельца 24.10.2026. */
+        val ALLOWED_MODULES = setOf(0x01, 0x02)
+
+        /** Только чтение группы и стандартная сессия. */
+        fun allowed(kwp: List<Int>) = (kwp.size == 2 && kwp[0] == 0x21 && kwp[1] in 1..255) || kwp == listOf(0x10, 0x89)
+
+        /** Последний кадр сообщения (ждёт подтверждения): `1s LL LL KWP…`. */
+        fun dataFrame(seq: Int, kwp: List<Int>) =
+            "1%X".format(seq and 0x0F) + "%04X".format(kwp.size) + kwp.joinToString("") { "%02X".format(it) }
+    }
+}

@@ -88,6 +88,8 @@ fun VagSection(ready: Boolean, onOpenConnection: () -> Unit, vm: VagViewModel = 
             ui.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.error) }
         }
 
+        GroupsSection(ready)
+
         if (modules.isEmpty()) {
             Panel(Modifier.fillMaxWidth()) {
                 EmptyState(Icons.Outlined.Memory, "Блоки ещё не сканировались", "В списке: " + VagModules.ALL.joinToString(", ") { it.label })
