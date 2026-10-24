@@ -41,6 +41,10 @@ data class GroupField(val type: Int, val a: Int, val b: Int) {
             0x22 -> n((bv - 128) * 0.01 * av, 1) to "кВт"
             0x23 -> n(0.01 * av * bv, 2) to "л/ч"
             0x36 -> n(av * 256 + bv, 0) to ""
+            // Типы DQ200 (группы 95–97, 115–117), выведены сверкой с примерами Škoda SSP 94 по ответам этой машины
+            // 24.10.2026: 96.4 «5E 15 F7» = 249,9 Нм ровно как в SSP; ход 95.1 = 8,9 мм (SSP 9,0), 97.2 = 25,8 (SSP 27,4).
+            0x5E -> n(av * (bv - 128) * 0.1, 1) to "Нм"
+            0x66 -> n(av * bv * 0.1, 1) to "мм"
             else -> null
         }
     }
@@ -87,10 +91,18 @@ object KwpGroups {
      * Остаток хода сцеплений DQ200 по Škoda SSP 94: K1 = 97.2 − 96.3, K2 = 117.2 − 116.3 (норма > 1 мм).
      * На этой машине не сверено. null — нужных групп/полей нет.
      */
-    fun clutchReserve(reads: Map<Int, GroupRead>): Pair<Double?, Double?> {
+    fun clutchReserve(reads: Map<Int, GroupRead>): Pair<Double?, Double?> =
+        diff(reads, 97, 2, 96, 3) to diff(reads, 117, 2, 116, 3)
+
+    /** Зазор по SSP 94: K1 = 95.1 − 97.1, K2 = 115.1 − 117.1 (норма > 2 мм). */
+    fun clutchGap(reads: Map<Int, GroupRead>): Pair<Double?, Double?> =
+        diff(reads, 95, 1, 97, 1) to diff(reads, 115, 1, 117, 1)
+
+    private fun diff(reads: Map<Int, GroupRead>, g1: Int, i1: Int, g2: Int, i2: Int): Double? {
         fun f(g: Int, i: Int) = ((reads[g] as? GroupRead.Ok)?.fields?.getOrNull(i - 1))?.number
-        fun diff(a: Double?, b: Double?) = if (a != null && b != null) a - b else null
-        return diff(f(97, 2), f(96, 3)) to diff(f(117, 2), f(116, 3))
+        val a = f(g1, i1)
+        val b = f(g2, i2)
+        return if (a != null && b != null) a - b else null
     }
 
     fun negativeText(code: Int) = when (code) {

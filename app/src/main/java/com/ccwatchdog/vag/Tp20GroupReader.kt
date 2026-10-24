@@ -4,6 +4,7 @@ import com.ccwatchdog.logging.ExchangeLog
 import com.ccwatchdog.obd.elm.AdapterProtocol
 import com.ccwatchdog.obd.elm.AdapterResponse
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -37,10 +38,12 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
      */
     suspend fun <T> session(address: Int, block: suspend (Tp20GroupReader) -> T): Result<T> {
         require(address in ALLOWED_MODULES) { "блок %02X не разрешён".format(address) }
-        val saved = (proto.send("ATDPN", 2000, 1) as? AdapterResponse.Lines)?.lines?.firstOrNull()?.trim()?.takeIf { it.matches(Regex("A?[0-9A-C]")) } ?: "6"
+        // Номер протокола без «A» (автопоиск): иначе первый OBD-запрос после возврата уходит в SEARCHING… на 1,5 с.
+        val saved = (proto.send("ATDPN", 2000, 1) as? AdapterResponse.Lines)?.lines?.firstOrNull()?.trim()?.removePrefix("A")?.takeIf { it.matches(Regex("[0-9A-C]")) } ?: "6"
+        this.address = address
         var opened = false
         try {
-            open(address)?.let { return Result.failure(IllegalStateException(it)) }
+            openWithRetry()?.let { return Result.failure(IllegalStateException(it)) }
             opened = true
             return Result.success(block(this))
         } catch (e: Disconnected) {
@@ -48,9 +51,31 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         } finally {
             withContext(NonCancellable) {
                 if (opened) runCatching { proto.send("A8", 2000, 0) }
-                for (c in listOf("ATCAF1", "ATCFC1", "ATAT1", "ATST32", "ATCRA", "ATSP$saved")) runCatching { proto.send(c, 2000, 1) }
+                // ATAR снимает фильтр ATCRA (VIECAR не знает «ATCRA» без аргумента — проверено 24.10.2026:
+                // фильтр оставался на 300, и опрос приборов получал NO DATA до переподключения).
+                for (c in listOf("ATCAF1", "ATCFC1", "ATAT1", "ATST32", "ATAR", "ATSP$saved")) runCatching { proto.send(c, 2000, 1) }
             }
         }
+    }
+
+    private var address = 0
+    /** Последний ответ не собран (кадры потеряны) — перед следующим запросом канал открывается заново. */
+    private var broken = false
+
+    /**
+     * Открытие с повтором: ответ D7/D8 — «временно недоступно / нет ресурсов» (двигатель 24.10.2026 ответил D7).
+     * Пауза даёт блоку завершить предыдущий диагностический обмен (опрос OBD до паузы приборов).
+     */
+    private suspend fun openWithRetry(): String? {
+        var err = open(address)
+        var attempt = 0
+        while (err != null && err.startsWith(TEMPORARY) && attempt < 3) {
+            attempt++
+            trace += "повтор открытия через 2,5 с ($attempt/3)"
+            delay(2500)
+            err = open(address)
+        }
+        return err
     }
 
     /** null — канал открыт; иначе причина. */
@@ -69,7 +94,9 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         trace += "открытие канала: " + Tp20Client.rawText(resp)
         val frame = Tp20Client.frames(resp).firstOrNull { it.size >= 2 && it[1] in 0xD0..0xDF }
             ?: return "блок не ответил на открытие канала (${Tp20Client.rawText(resp)})"
-        val (tx, rx) = Tp20Client.parseSetup(frame) ?: return "блок отказал в канале: " + frame.joinToString(" ") { "%02X".format(it) }
+        val hex = frame.joinToString(" ") { "%02X".format(it) }
+        if (frame[1] == 0xD7 || frame[1] == 0xD8) return "$TEMPORARY (%02X): $hex".format(frame[1])
+        val (tx, rx) = Tp20Client.parseSetup(frame) ?: return "блок отказал в канале: $hex"
         trace += "канал: передача %03X, приём %03X".format(tx, rx)
         log.info("TP2.0 %02X (ELM PB): tx=%03X rx=%03X".format(address, tx, rx))
         for (c in listOf("ATSH%03X".format(tx), "ATCRA%03X".format(rx))) {
@@ -84,30 +111,44 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
 
     /** Чтение одной группы; при отказе — один раз стандартная сессия 10 89 и повтор. */
     suspend fun read(group: Int): GroupRead {
+        if (broken) {
+            trace += "перед группой $group: канал открыт заново после потери кадров"
+            proto.send("A8", 2000, 0).also { if (it is AdapterResponse.Disconnected) throw Disconnected() }
+            openWithRetry()?.let { return GroupRead.Failed(group, "канал не открылся заново: $it") }
+            broken = false
+        }
         keepAlive()
-        var r = KwpGroups.parse(group, request(listOf(0x21, group), 4))
+        var r = parseOrIncomplete(group, request(listOf(0x21, group)))
         if (r is GroupRead.Negative && r.code != 0x12 && r.code != 0x31 && !sessionTried) {
             sessionTried = true
-            val s = request(listOf(0x10, 0x89), 2)
+            val s = request(listOf(0x10, 0x89))
             trace += "сессия 10 89: " + (s?.joinToString(" ") { "%02X".format(it) } ?: "нет ответа")
-            if (s != null && s.firstOrNull() == 0x50) r = KwpGroups.parse(group, request(listOf(0x21, group), 4))
+            if (s != null && s.firstOrNull() == 0x50) r = parseOrIncomplete(group, request(listOf(0x21, group)))
         }
         return r
     }
+
+    private fun parseOrIncomplete(group: Int, msg: IntArray?): GroupRead =
+        if (broken) GroupRead.Failed(group, "ответ пришёл не целиком") else KwpGroups.parse(group, msg)
 
     /** Проверка канала A3 → A1, если с прошлой передачи прошло больше 0,5 с (иначе шлюз закроет канал). */
     private suspend fun keepAlive() {
         if (clock() - lastTx > 500) tx("A3", 1)
     }
 
-    /** Один KWP-запрос и сборка ответа с подтверждениями. [expect] — ожидаемое число кадров (подтверждение + данные). */
-    private suspend fun request(kwp: List<Int>, expect: Int): IntArray? {
+    /**
+     * Один KWP-запрос и сборка ответа с подтверждениями.
+     * Ждём до [BURST] кадров: адаптер вернёт ответ раньше — через ATST (~100 мс) после последнего кадра.
+     * Точное число заранее неизвестно (группа 115 DSG — 4 кадра данных, ещё бывает A3 от блока), а недобор
+     * теряет кадры: пока адаптер не слушает, шина не буферизуется (журнал 24.10.2026). Блок ждёт
+     * подтверждение до 1 с (T1 = CA в его A1), так что лишние 100 мс безопасны.
+     */
+    private suspend fun request(kwp: List<Int>): IntArray? {
         check(allowed(kwp)) { "запрос не разрешён: $kwp" }
         val frame = dataFrame(txSeq, kwp)
         txSeq = (txSeq + 1) and 0x0F
-        var resp = tx(frame, expect)
+        var resp = tx(frame, BURST)
         val data = mutableListOf<Int>()
-        var received = 0
         repeat(12) {
             var needAck: Int? = null
             var last = false
@@ -123,7 +164,6 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
                         if (exp != null && seq != exp) continue
                         rxSeq = (seq + 1) and 0x0F
                         data += f.drop(1)
-                        received++
                         if (op == 0x0 || op == 0x1) needAck = rxSeq
                         if (op == 0x1 || op == 0x3) last = true
                     }
@@ -135,23 +175,17 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
                 // 7F xx 78 — «ответ готовится»: ждём настоящий.
                 if (msg != null && msg.size >= 3 && msg[0] == 0x7F && msg[2] == 0x78) {
                     data.clear()
-                    received = 0
-                    resp = tx("A3", 3)
+                    resp = tx("A3", BURST)
                     return@repeat
                 }
                 return msg
             }
-            val remaining = remainingFrames(data, received)
-            resp = if (needAck != null) tx("B%X".format(needAck), remaining) else tx("A3", 1 + remaining)
+            // Подтверждение середины сообщения или «послушать ещё» (A3 → A1; блок заодно повторит неподтверждённые кадры).
+            resp = if (needAck != null) tx("B%X".format(needAck), BURST) else tx("A3", BURST)
         }
-        return Tp20Client.assemble(data)
-    }
-
-    /** Сколько кадров данных ещё придёт: длина — первые 2 байта сообщения, по 7 байт в кадре. */
-    private fun remainingFrames(data: List<Int>, received: Int): Int {
-        if (data.size < 2) return 1
-        val total = ((data[0] shl 8 or data[1]) + 2 + 6) / 7
-        return (total - received).coerceIn(1, 15)
+        broken = true
+        trace += "ответ на ${kwp.joinToString(" ") { "%02X".format(it) }} не собран: принято ${data.size} байт"
+        return null
     }
 
     /** Кадр в шину; с цифрой числа ответов, если адаптер её понимает. */
@@ -173,6 +207,10 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
     }
 
     companion object {
+        /** Максимум кадров в одном ответе адаптера (одна шестнадцатеричная цифра). */
+        private const val BURST = 15
+        private const val TEMPORARY = "блок временно не принимает канал"
+
         /** Двигатель и коробка — согласие владельца 24.10.2026. */
         val ALLOWED_MODULES = setOf(0x01, 0x02)
 

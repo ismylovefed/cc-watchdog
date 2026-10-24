@@ -20,10 +20,15 @@ private fun lines(vararg l: String) = AdapterResponse.Lines(l.toList(), l.joinTo
 private class FakeTp20Ecu(
     private val address: Int,
     private val countDigit: Boolean = true,
+    /** Сколько первых попыток открыть канал блок отвечает D7 («временно недоступно»). */
+    private var refuseOpens: Int = 0,
+    /** Потерять второй кадр данных первого ответа (адаптер не слушал), без повтора от блока. */
+    private var dropOnce: Boolean = false,
     private val answer: (List<Int>) -> List<Int>,
 ) : AdapterProtocol {
     val sent = mutableListOf<String>()
     val kwp = mutableListOf<List<Int>>()
+    var opens = 0
     private var rxSeq = 0
     private var txSeq = 0
 
@@ -40,7 +45,17 @@ private class FakeTp20Ecu(
         }
         val b = hex.chunked(2).map { it.toInt(16) }
         return when {
-            b.size == 7 && b[1] == 0xC0 -> lines("%03X 00 D0 00 03 40 07 01".format(0x200 + address))
+            b.size == 7 && b[1] == 0xC0 -> {
+                opens++
+                if (refuseOpens > 0) {
+                    refuseOpens--
+                    lines("%03X 00 D7 00 00 40 07 01".format(0x200 + address))
+                } else {
+                    rxSeq = 0
+                    txSeq = 0
+                    lines("%03X 00 D0 00 03 40 07 01".format(0x200 + address))
+                }
+            }
             b[0] == 0xA0 -> lines("300 A1 0F 8A FF 4A FF")
             b[0] == 0xA3 -> lines("300 A1 0F 8A FF 4A FF")
             b[0] == 0xA8 -> AdapterResponse.NoData
@@ -56,9 +71,11 @@ private class FakeTp20Ecu(
                 val out = mutableListOf("300 B%X".format(rxSeq))
                 chunks.forEachIndexed { i, ch ->
                     val op = if (i == chunks.lastIndex) 0x1 else 0x2
-                    out += "300 " + (listOf((op shl 4) or txSeq) + ch).joinToString(" ") { "%02X".format(it) }
+                    val f = "300 " + (listOf((op shl 4) or txSeq) + ch).joinToString(" ") { "%02X".format(it) }
+                    if (!(dropOnce && i == 1)) out += f
                     txSeq = (txSeq + 1) and 0x0F
                 }
+                dropOnce = false
                 lines(*out.toTypedArray())
             }
             else -> AdapterResponse.NoData
@@ -85,7 +102,7 @@ class Tp20GroupReaderTest {
         assertEquals("6.500 мм", g97.fields[1].display.replace(',', '.'))
         assertEquals("30.0 °C", g97.fields[3].display.replace(',', '.'))
         val (k1, _) = KwpGroups.clutchReserve(reads)
-        assertEquals(1.5, k1!!, 1e-9) // 6.5 − 5.0
+        assertEquals(1.5, k1!!, 1e-9) // 6.5 − 5.0 (в тесте поля типа 0x0D)
 
         // Рецепт ELM: переменная длина кадра, без своего FC, фильтр на ответ шлюза, цифра числа ответов.
         listOf("ATPBC001", "ATSPB", "ATCAF0", "ATCFC0", "ATCRA202", "ATSH740", "ATCRA300", "02C000100003011").forEach {
@@ -98,7 +115,60 @@ class Tp20GroupReaderTest {
         assertEquals(listOf(listOf(0x21, 97), listOf(0x21, 96)), ecu.kwp)
         // Канал закрыт, адаптер возвращён к прежнему протоколу.
         assertTrue("A8" in ecu.sent)
-        assertEquals("ATSPA6", ecu.sent.last())
+        // Фильтр приёма снят через ATAR (VIECAR не знает «ATCRA» без аргумента), протокол — без автопоиска.
+        assertTrue("ATAR" in ecu.sent)
+        assertFalse("ATCRA" in ecu.sent)
+        assertEquals("ATSP6", ecu.sent.last())
+    }
+
+    /** Реальные кадры DSG 24.10.2026: группа 115 — 26 байт, 4 кадра данных и A3 от блока посреди ответа. */
+    @Test fun realLongGroup115WithEcuChannelTest() = runTest {
+        val proto = object : AdapterProtocol {
+            val sent = mutableListOf<String>()
+            override suspend fun initialize(onStep: (InitStep) -> Unit) = InitReport(emptyList(), true, null, null, true, null, true)
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse {
+                sent += command
+                return when {
+                    command == "ATDPN" -> lines("A6")
+                    command.startsWith("AT") -> lines("OK")
+                    command.startsWith("02C0") -> lines("202 00 D0 00 03 60 07 01")
+                    command.startsWith("A0") -> lines("300 A1 0F CA FF 54 FF")
+                    command.startsWith("1000022173") -> lines(
+                        "300 A3", "300 B1", "300 20 00 1A 61 73 66 01 77", "300 21 5E 01 80 66 01 8F 5E",
+                        "300 22 02 CD 06 64 8E 06 64", "300 13 8E 9F A4 80 9F 68 8F",
+                    )
+                    else -> AdapterResponse.NoData
+                }
+            }
+        }
+        val r = Tp20GroupReader(proto, log, clock = { 0L }).session(0x02) { it.read(115) }.getOrThrow() as GroupRead.Ok
+        assertEquals(8, r.fields.size)
+        assertEquals("11.9 мм", r.fields[0].display.replace(',', '.'))
+        assertEquals("0.0 Нм", r.fields[1].display.replace(',', '.'))
+        assertEquals("14.20 В", r.fields[4].display.replace(',', '.'))
+        assertTrue("B41" in proto.sent) // подтверждение последнего кадра (номер 3 → B4)
+        assertTrue("1000022173F" in proto.sent) // ждём до 15 кадров, а не 4
+    }
+
+    @Test fun retriesOpenOnTemporaryRefusal() = runTest {
+        val ecu = FakeTp20Ecu(0x01, refuseOpens = 2) { listOf(0x61, 1, 0x01, 50, 80) }
+        val r = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x01) { it.read(1) }.getOrThrow()
+        assertTrue(r is GroupRead.Ok)
+        assertEquals(3, ecu.opens)
+    }
+
+    @Test fun lostFrameMarksReadFailedAndReopensChannel() = runTest {
+        val ecu = FakeTp20Ecu(0x02, dropOnce = true, answer = ::dsg)
+        val reads = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { s -> listOf(97, 96).map { s.read(it) } }.getOrThrow()
+        assertTrue(reads[0] is GroupRead.Failed)
+        assertTrue(reads[1] is GroupRead.Ok)
+        assertEquals(2, ecu.opens)
+    }
+
+    @Test fun dq200TypesMatchSsp94Examples() {
+        assertEquals(249.9, GroupField(0x5E, 0x15, 0xF7).number!!, 1e-9)
+        assertEquals(0.0, GroupField(0x5E, 0x01, 0x80).number!!, 1e-9)
+        assertEquals(25.8, GroupField(0x66, 0x02, 0x81).number!!, 1e-9)
     }
 
     @Test fun startsStandardSessionOnlyAfterRefusal() = runTest {
