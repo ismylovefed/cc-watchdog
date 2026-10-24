@@ -167,6 +167,7 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
                 val (k1, k2) = KwpGroups.clutchReserve(u.results)
                 val (g1, g2) = KwpGroups.clutchGap(u.results)
                 fun mm(v: Double?) = v?.let { "%.1f мм".format(it) } ?: "—"
+                if (listOf(k1, k2, g1, g2).all { it == null }) return@buildString
                 appendLine()
                 appendLine("По SSP 94, не сверено: запас хода (97.2−96.3 / 117.2−116.3, > 1 мм) K1 ${mm(k1)}, K2 ${mm(k2)}; зазор (95.1−97.1 / 115.1−117.1, > 2 мм) K1 ${mm(g1)}, K2 ${mm(g2)}")
             }
