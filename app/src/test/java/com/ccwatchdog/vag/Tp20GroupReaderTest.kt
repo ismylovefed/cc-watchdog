@@ -33,6 +33,7 @@ private class FakeTp20Ecu(
     var opens = 0
     private var replies = 0
     private var awaitA1 = false
+    var acksBeforeA1 = 0
     private var silent = false
     private var rxSeq = 0
     private var txSeq = 0
@@ -50,6 +51,11 @@ private class FakeTp20Ecu(
         }
         val b = hex.chunked(2).map { it.toInt(16) }
         if (awaitA1) {
+            // Подтверждение данных до A1 — нормально (так и должно быть); любой другой кадр — блок замолкает.
+            if (b[0] shr 4 == 0xB) {
+                acksBeforeA1++
+                return AdapterResponse.NoData
+            }
             awaitA1 = false
             if (b[0] == 0xA1) return AdapterResponse.NoData
             silent = true
@@ -173,6 +179,17 @@ class Tp20GroupReaderTest {
         assertTrue(reads.all { it is GroupRead.Ok })
         assertEquals(1, ecu.opens) // без переоткрытия канала
         assertTrue("A10F8AFF32FF" in ecu.sent)
+        assertEquals(1, ecu.acksBeforeA1) // сначала подтверждение данных, потом A1
+    }
+
+    /** Двигатель: T1 = 8A (100 мс) — точное число кадров, чтобы адаптер не ждал ATST перед подтверждением. */
+    @Test fun fastEcuGetsExactFrameCount() = runTest {
+        val ecu = FakeTp20Ecu(0x01) { req -> listOf(0x61, req[1]) + List(8) { listOf(0x01, 0xC8, 0x13) }.flatten() }
+        Tp20GroupReader(ecu, log, clock = { 0L }).session(0x01) { s -> repeat(2) { s.read(115) } }.getOrThrow()
+        // 26 байт ответа = подтверждение + 4 кадра → цифра 5; не F.
+        assertTrue("10000221735" in ecu.sent)
+        assertTrue("11000221735" in ecu.sent)
+        assertFalse(ecu.sent.any { it.startsWith("1000022173") && it.endsWith("F") })
     }
 
     @Test fun retriesOpenOnTemporaryRefusal() = runTest {
