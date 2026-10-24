@@ -118,9 +118,8 @@ fun DsgScreen(vm: EventsViewModel = viewModel(), vag: VagViewModel = viewModel()
                 SupportStatusChip(if (tcu?.status == SupportStatus.SUPPORTED.name) SupportStatus.SUPPORTED else SupportStatus.UNVERIFIED)
             }
             Text(
-                "По протоколу VW блок 02 через VIECAR недоступен (UDS и TP2.0 не отвечают, проверено 22.10.2026). " +
-                    "Доступно: стандартный OBD-II блока 7E9 на экране «Приборы» и коды OBD-II в «Диагностике». " +
-                    "Передача, температура масла и сцепления не показываются — нет источника.",
+                "Остаток сцеплений, температура мехатроника и передача — в «Диагностика → Группы измерений» (блок 02 DSG). " +
+                    "Это новый способ связи с коробкой, на машине ещё не проверен.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
