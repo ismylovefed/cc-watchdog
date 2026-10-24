@@ -90,6 +90,8 @@ import com.ccwatchdog.obd.protocol.LiveState
 import com.ccwatchdog.obd.protocol.Pids
 import com.ccwatchdog.obd.protocol.PollProfile
 import com.ccwatchdog.obd.protocol.ReadKey
+import com.ccwatchdog.obd.protocol.TpPids
+import androidx.compose.runtime.DisposableEffect
 import com.ccwatchdog.presentation.components.EmptyState
 import com.ccwatchdog.presentation.components.GaugeTile
 import com.ccwatchdog.presentation.components.Panel
@@ -121,6 +123,8 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
 
     // Опрашивается только видимый экран: один блок — напрямую, смешанный — все блоки.
     LaunchedEffect(page) { engine.setTarget(page?.target()) }
+    // Ушли с «Приборов» — цель снимается: канал TP2.0 (экраны групп) закрывается, адаптер свободен.
+    DisposableEffect(Unit) { onDispose { engine.setTarget(null) } }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -210,7 +214,7 @@ fun DashboardPageView(
     val d = live.discovery
     // До обнаружения показываем всё настроенное; после — только то, что блок поддерживает.
     val gauges = page.gauges.filter { g ->
-        g.pid in Pids.all && (g.ecu == CanPids.CAN_ECU || !d.done || d.ecus.isEmpty() || g.pid in d.supported(g.ecu))
+        g.pid in Pids.all && (g.ecu == CanPids.CAN_ECU || g.ecu in TpPids.ECUS || !d.done || d.ecus.isEmpty() || g.pid in d.supported(g.ecu))
     }
     if (gauges.isEmpty()) {
         Panel(Modifier.fillMaxWidth()) {
@@ -331,7 +335,7 @@ private fun PageEditSheet(
             OutlinedTextField(title, { title = it }, label = { Text("Название экрана") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
             Text("Блок", style = MaterialTheme.typography.titleLarge)
-            val ecus = (d.ecus.keys.filter { it != "?" }.ifEmpty { listOfNotNull(page.ecu) } + CanPids.CAN_ECU).distinct()
+            val ecus = (d.ecus.keys.filter { it != "?" }.ifEmpty { listOfNotNull(page.ecu) } + CanPids.CAN_ECU + TpPids.ENGINE + TpPids.GEARBOX).distinct()
             (ecus.map { it as String? } + listOf(null)).forEach { e ->
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { store.update(remap(page, e, d)) },
@@ -343,6 +347,8 @@ private fun PageEditSheet(
                             when {
                                 e == null -> "Несколько блоков"
                                 e == CanPids.CAN_ECU -> "Шина CAN (Robotell)"
+                                e == TpPids.ENGINE -> "Двигатель — группы (как VAG-COM)"
+                                e == TpPids.GEARBOX -> "Коробка — группы (как VAG-COM)"
                                 else -> "Блок $e" + if (DashboardStore.titleFor(e, d.supported(e)) == "Двигатель") " — по признакам двигатель" else ""
                             },
                             style = MaterialTheme.typography.bodyLarge,
@@ -351,6 +357,7 @@ private fun PageEditSheet(
                             when {
                                 e == null -> "Запрос всем блокам сразу — медленнее"
                                 e == CanPids.CAN_ECU -> "Пассивно, без запросов; нужно «Слушать» в «Связь → Шина CAN»"
+                                e in TpPids.ECUS -> "Через VIECAR по TP2.0, только чтение; пока экран открыт, приборы OBD не опрашиваются"
                                 else -> "Запрос напрямую этому блоку — быстрее"
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -365,7 +372,11 @@ private fun PageEditSheet(
             if (!d.done) Text("Список появится после подключения и опроса блоков.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val candidates = (if (page.ecu != null) listOf(page.ecu) else ecus)
                 .flatMap { e ->
-                    (if (e == CanPids.CAN_ECU) CanPids.ALL else d.supported(e)).filter { it in Pids.all }.sorted().map { ReadKey(e, it) }
+                    when (e) {
+                        CanPids.CAN_ECU -> CanPids.ALL.sorted()
+                        in TpPids.ECUS -> TpPids.forEcu(e)
+                        else -> d.supported(e).filter { it in Pids.all }.sorted()
+                    }.map { ReadKey(e, it) }
                 }
             candidates.forEachIndexed { i, k ->
                 if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -380,7 +391,7 @@ private fun PageEditSheet(
                         Icon(GaugeIcons.forPid(k.pid), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp).size(22.dp))
                         Text(def.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                         if (page.ecu == null) {
-                            Text(if (k.ecu == CanPids.CAN_ECU) "шина" else "блок ${k.ecu}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if (k.ecu == CanPids.CAN_ECU) "шина" else if (k.ecu in TpPids.ECUS) "группы" else "блок ${k.ecu}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (conf != null) {
@@ -436,6 +447,7 @@ private fun toggle(page: DashPage, k: ReadKey, conf: GaugeConf?) = page.copy(
 /** Смена блока экрана: приборы переносятся на новый блок, если он поддерживает тот же PID. */
 private fun remap(page: DashPage, ecu: String?, d: Discovery): DashPage {
     if (ecu == null) return page.copy(ecu = null)
+    if (ecu in TpPids.ECUS || ecu == CanPids.CAN_ECU) return page.copy(ecu = ecu, gauges = page.gauges.filter { it.ecu == ecu })
     val moved = page.gauges.mapNotNull { g -> if (g.pid in d.supported(ecu) || !d.done) g.copy(ecu = ecu) else null }.distinctBy { it.pid }
     return page.copy(ecu = ecu, gauges = moved)
 }

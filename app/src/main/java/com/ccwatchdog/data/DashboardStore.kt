@@ -6,6 +6,7 @@ import com.ccwatchdog.obd.protocol.Discovery
 import com.ccwatchdog.obd.protocol.Pids
 import com.ccwatchdog.obd.protocol.PollTarget
 import com.ccwatchdog.obd.protocol.ReadKey
+import com.ccwatchdog.obd.protocol.TpPids
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -79,6 +80,26 @@ class DashboardStore(private val prefs: SharedPreferences) {
         }
     }
 
+    /** Экраны из групп TP2.0 («как VAG-COM») — один раз (удалённый не возвращается). */
+    fun ensureTpPages() {
+        if (prefs.getBoolean(KEY_TP_PAGES, false)) return
+        prefs.edit().putBoolean(KEY_TP_PAGES, true).apply()
+        fun g(ecu: String, group: Int, field: Int, st: GaugeStyle) = GaugeConf(ecu, TpPids.pid(group, field), st)
+        val gearbox = DashPage(
+            UUID.randomUUID().toString(), "Коробка", TpPids.GEARBOX,
+            listOf(g(TpPids.GEARBOX, 22, 2, GaugeStyle.NUMBER), g(TpPids.GEARBOX, 22, 1, GaugeStyle.NUMBER), g(TpPids.GEARBOX, 11, 1, GaugeStyle.BAR)),
+        )
+        val boost = DashPage(
+            UUID.randomUUID().toString(), "Наддув и откаты", TpPids.ENGINE,
+            listOf(
+                g(TpPids.ENGINE, 115, 4, GaugeStyle.DIAL), g(TpPids.ENGINE, 115, 3, GaugeStyle.NUMBER), g(TpPids.ENGINE, 115, 1, GaugeStyle.NUMBER),
+                g(TpPids.ENGINE, 20, 1, GaugeStyle.NUMBER), g(TpPids.ENGINE, 20, 2, GaugeStyle.NUMBER),
+                g(TpPids.ENGINE, 20, 3, GaugeStyle.NUMBER), g(TpPids.ENGINE, 20, 4, GaugeStyle.NUMBER),
+            ),
+        )
+        save(_pages.value + gearbox + boost)
+    }
+
     private fun save(pages: List<DashPage>) {
         _pages.value = pages
         prefs.edit().putString(KEY_PAGES, toJson(pages)).apply()
@@ -91,6 +112,7 @@ class DashboardStore(private val prefs: SharedPreferences) {
         private const val KEY_KNOWN = "known_ecus"
         private const val KEY_CAN_PAGE = "can_page_added"
         private const val KEY_CAN_PAGE_V2 = "can_page_v2"
+        private const val KEY_TP_PAGES = "tp_pages"
 
         private val CAN_DEFAULT = listOf(
             CanPids.RPM to GaugeStyle.DIAL, CanPids.SPEED to GaugeStyle.DIAL,

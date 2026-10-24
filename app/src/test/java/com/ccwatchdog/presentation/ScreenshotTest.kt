@@ -127,6 +127,26 @@ class ScreenshotTest {
     }
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesTpDashboard() {
+        val now = 100_000L
+        val T = com.ccwatchdog.obd.protocol.TpPids
+        val gauges = listOf(
+            GaugeConf(T.GEARBOX, T.pid(22, 2), GaugeStyle.NUMBER), GaugeConf(T.GEARBOX, T.pid(22, 1), GaugeStyle.NUMBER),
+            GaugeConf(T.GEARBOX, T.pid(11, 1), GaugeStyle.BAR),
+        )
+        val values = mapOf(T.pid(22, 2) to '3'.code.toDouble(), T.pid(22, 1) to 'D'.code.toDouble(), T.pid(11, 1) to 62.0)
+        val readings = values.map { (pid, v) -> ReadKey(T.GEARBOX, pid) to Reading(pid, v, now - 200, ReadingStatus.OK, now - 200, null, T.GEARBOX) }.toMap()
+        rule.setContent {
+            WatchdogTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                    DashboardPageView(DashPage("g", "Коробка", T.GEARBOX, gauges), LiveState(Discovery(), readings), now) {}
+                }
+            }
+        }
+        save("teyes_tp_dashboard")
+    }
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesCanDashboard() {
         val now = 100_000L
         val P = com.ccwatchdog.obd.protocol.CanPids
