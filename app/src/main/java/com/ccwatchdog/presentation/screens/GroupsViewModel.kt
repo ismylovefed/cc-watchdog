@@ -30,16 +30,22 @@ data class GroupsUi(
     val resultsAddress: Int? = null,
     val trace: List<String> = emptyList(),
     val readAt: Long? = null,
+    /** Идёт непрерывная запись ([GroupsViewModel.record]). */
+    val recording: Boolean = false,
+    /** Готова запись для отправки: число строк. */
+    val recorded: Int? = null,
 )
 
 const val CLUTCH_GROUPS = "95, 96, 97, 115, 116, 117"
+/** Предел одной записи: 10 минут (≈ 1500–2000 строк). */
+private const val MAX_RECORD_MS = 10 * 60_000L
 /** Кнопка на экране DSG: температура масла (11), селектор и передача (22), сцепления. */
 const val GEARBOX_GROUPS = "11, 22, $CLUTCH_GROUPS"
 private const val KEY_HISTORY = "history"
 
 /** Наборы групп: подписи — по источникам из docs/research (для CDAB/0AM не сверены). */
 val PRESETS: Map<Int, List<Pair<String, String>>> = mapOf(
-    0x01 to listOf("Основные" to "1, 3, 14, 20, 115", "Все 1–255" to "1-255"),
+    0x01 to listOf("Разгон" to "3, 20, 115", "Основные" to "1, 3, 14, 20, 115", "Все 1–127" to "1-127"),
     0x02 to listOf("Сцепления" to CLUTCH_GROUPS, "Масло и передача" to "11, 22", "Все 1–127" to "1-127"),
 )
 
@@ -140,6 +146,69 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
             saveCapability(u.address, results, error)
             if (u.address == 0x02) saveClutch(results)
         }
+    }
+
+    private var recording: Pair<String, String>? = null
+
+    /**
+     * Непрерывная запись: группы читаются по кругу, пока не нажата «Стоп» (не дольше [MAX_RECORD_MS]).
+     * Каждое чтение — строка CSV со временем от начала. Только 21 xx, как и [read].
+     */
+    fun record() {
+        val u = _ui.value
+        if (u.running || wa.session.state.value.phase != Phase.READY) return
+        val list = KwpGroups.parseList(u.groups)
+        if (list.isEmpty() || list.size > 6) {
+            _ui.value = u.copy(error = "для записи укажите от 1 до 6 групп — иначе обновление будет слишком редким")
+            return
+        }
+        val rows = mutableListOf<String>()
+        val start = System.currentTimeMillis()
+        job = viewModelScope.launch {
+            _ui.value = u.copy(running = true, recording = true, recorded = null, progress = "открытие канала…", error = null, results = emptyMap(), resultsAddress = u.address, trace = emptyList())
+            var reader: Tp20GroupReader? = null
+            try {
+                val res = wa.liveData.exclusive { proto ->
+                    val r = Tp20GroupReader(proto, wa.exchangeLog).also { reader = it }
+                    r.session(u.address) { s ->
+                        while (System.currentTimeMillis() - start < MAX_RECORD_MS) {
+                            for (g in list) {
+                                val read = s.read(g)
+                                val t = System.currentTimeMillis() - start
+                                rows += csvRow(t, read)
+                                _ui.value = _ui.value.copy(
+                                    results = _ui.value.results + (g to read),
+                                    progress = "запись %d:%02d · строк %d".format(t / 60000, t / 1000 % 60, rows.size),
+                                )
+                            }
+                        }
+                    }
+                }
+                _ui.value = _ui.value.copy(error = if (res == null) "нет связи с адаптером" else res.exceptionOrNull()?.message)
+            } finally {
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(start))
+                recording = "ccwatchdog-record-%02X-$stamp.csv".format(u.address) to buildString {
+                    appendLine("# CC Watchdog ${BuildConfig.VERSION_NAME}, блок %02X, группы ${list.joinToString(" ")}, начало ${SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault()).format(Date(start))}".format(u.address))
+                    appendLine("# Формулы не сверены на этой машине; raw — исходные байты (тип A B).")
+                    appendLine("t_s;group;f1;f2;f3;f4;f5;f6;f7;f8;raw")
+                    rows.forEach { appendLine(it) }
+                }
+                _ui.value = _ui.value.copy(running = false, recording = false, progress = null, recorded = rows.size, trace = reader?.trace.orEmpty().toList(), readAt = System.currentTimeMillis())
+            }
+        }
+    }
+
+    /** Последняя запись (имя файла, CSV) — для «Отправить запись…». */
+    fun recordingFile(): Pair<String, String>? = recording
+
+    private fun csvRow(tMs: Long, r: GroupRead): String {
+        val values = when (r) {
+            is GroupRead.Ok -> r.fields.map { it.display.replace(';', ',') }
+            is GroupRead.Negative -> listOf(KwpGroups.negativeText(r.code))
+            is GroupRead.Failed -> listOf(r.reason)
+        }
+        val raw = (r as? GroupRead.Ok)?.fields?.joinToString(" ") { it.raw }.orEmpty()
+        return "%.2f;%d;".format(Locale.US, tMs / 1000.0, r.group) + (values + List((8 - values.size).coerceAtLeast(0)) { "" }).take(8).joinToString(";") + ";" + raw
     }
 
     private suspend fun saveCapability(address: Int, results: Map<Int, GroupRead>, error: String?) {
