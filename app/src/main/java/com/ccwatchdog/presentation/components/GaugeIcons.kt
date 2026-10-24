@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 import com.ccwatchdog.obd.protocol.CanPids
+import com.ccwatchdog.obd.protocol.TpPids
 
 /**
  * Иконки приборов: одна сетка 24×24, линия 1.8, скруглённые концы — все одного размера и веса.
@@ -266,7 +267,19 @@ object GaugeIcons {
     }
 
     /** Иконка для параметра; неизвестный — циферблат. */
-    fun forPid(pid: Int): ImageVector = when (pid) {
+    fun forPid(pid: Int): ImageVector = TpPids.group(pid)?.let { forGroup(it, TpPids.field(pid)) } ?: forObdOrCan(pid)
+
+    /** Поля групп TP2.0 (см. [TpPids]). */
+    private fun forGroup(group: Int, field: Int): ImageVector = when (group) {
+        22 -> Selector
+        11 -> Oil
+        20 -> Spark
+        115 -> if (field == 1) Rpm else Boost
+        3 -> if (field == 2) Airflow else Spark
+        else -> Speed
+    }
+
+    private fun forObdOrCan(pid: Int): ImageVector = when (pid) {
         0x0C, CanPids.RPM -> Rpm
         0x0D, CanPids.SPEED -> Speed
         0x05, CanPids.COOLANT -> Coolant

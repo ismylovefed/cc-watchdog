@@ -39,6 +39,8 @@ class WatchdogApp : Application() {
         crashes.takeLast()?.let { exchangeLog.error("предыдущий сбой приложения:\n$it") }
         crashes.install()
         liveData.start()
+        com.ccwatchdog.vag.GroupLiveSource(appScope, liveData, exchangeLog).start()
+        dashboards.ensureTpPages()
         // Новые блоки после обнаружения получают свой экран приборов.
         appScope.launch { liveData.state.map { it.discovery }.distinctUntilChanged().collect { dashboards.ensureForDiscovery(it) } }
         // Когда шина CAN впервые открыта — экран с её подтверждёнными сигналами.
