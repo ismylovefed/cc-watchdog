@@ -18,6 +18,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Только при первом запуске Activity, не при повороте экрана.
+        if (savedInstanceState == null) (application as com.ccwatchdog.WatchdogApp).autoConnect()
         setContent {
             WatchdogTheme {
                 val size = calculateWindowSizeClass(this)

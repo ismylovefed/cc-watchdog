@@ -46,6 +46,37 @@ object TripMath {
     }
 }
 
+/** Разгоны в записи (группы 115/20 двигателя по TP2.0): чем сравнивать записи между собой — «до/после». */
+data class PullSummary(
+    /** Сколько отрезков полного газа (заданный наддув > 1500 мбар). */
+    val count: Int,
+    val maxActualMbar: Double?,
+    val maxDeficitMbar: Double?,
+    val maxKnockDeg: Double?,
+    val maxRpm: Double?,
+)
+
+object PullMath {
+    /** Точки (время, значение) по псевдо-PID групп; отрезок разгона — подряд идущие точки с заданным > 1500. */
+    fun summary(spec: List<Pair<Long, Double>>, actual: List<Pair<Long, Double>>, deficit: List<Double>, knock: List<Double>, rpm: List<Double>): PullSummary? {
+        if (spec.isEmpty()) return null
+        var count = 0
+        var inPull = false
+        spec.forEach { (_, v) ->
+            val wot = v > AlertRules.WOT_SPEC_MBAR
+            if (wot && !inPull) count++
+            inPull = wot
+        }
+        return PullSummary(
+            count = count,
+            maxActualMbar = actual.maxOfOrNull { it.second },
+            maxDeficitMbar = deficit.maxOrNull()?.takeIf { count > 0 },
+            maxKnockDeg = knock.maxOfOrNull { kotlin.math.abs(it) },
+            maxRpm = rpm.maxOrNull(),
+        )
+    }
+}
+
 /** Заправка, внесённая вручную. [odometerKm] — с шины в момент записи или вписан владельцем. */
 data class Refuel(val at: Long, val liters: Double, val pricePerLiter: Double, val odometerKm: Double?, val full: Boolean) {
     val cost get() = liters * pricePerLiter

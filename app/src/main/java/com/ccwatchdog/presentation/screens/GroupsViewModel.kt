@@ -38,6 +38,8 @@ data class GroupsUi(
     val recorded: Int? = null,
     /** Итог сверки формул двигателя с OBD. */
     val check: List<com.ccwatchdog.vag.CheckRow>? = null,
+    /** Ошибки блока по KWP 18: (блок, результат). */
+    val dtcs: Pair<Int, com.ccwatchdog.vag.KwpDtcRead>? = null,
 )
 
 const val CLUTCH_GROUPS = "95, 96, 97, 115, 116, 117"
@@ -200,6 +202,25 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
                     rows.forEach { appendLine(it) }
                 }
                 _ui.value = _ui.value.copy(running = false, recording = false, progress = null, recorded = rows.size, trace = reader?.trace.orEmpty().toList(), readAt = System.currentTimeMillis())
+            }
+        }
+    }
+
+    /** Ошибки выбранного блока (KWP 18 по TP2.0) — только чтение, стирания нет. */
+    fun readDtcs() {
+        val u = _ui.value
+        if (u.running || wa.session.state.value.phase != Phase.READY) return
+        job = viewModelScope.launch {
+            _ui.value = u.copy(running = true, progress = "чтение ошибок блока %02X…".format(u.address), error = null, dtcs = null)
+            try {
+                val res = wa.liveData.exclusive { proto -> Tp20GroupReader(proto, wa.exchangeLog).session(u.address) { it.readDtcs() } }
+                _ui.value = when {
+                    res == null -> _ui.value.copy(error = "нет связи с адаптером")
+                    res.isFailure -> _ui.value.copy(error = res.exceptionOrNull()?.message)
+                    else -> _ui.value.copy(dtcs = u.address to res.getOrThrow())
+                }
+            } finally {
+                _ui.value = _ui.value.copy(running = false, progress = null)
             }
         }
     }
