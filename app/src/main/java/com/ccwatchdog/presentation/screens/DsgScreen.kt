@@ -45,7 +45,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.data.EventType
 import com.ccwatchdog.data.UserEvent
-import com.ccwatchdog.domain.SupportStatus
 import com.ccwatchdog.logging.ReportExporter
 import com.ccwatchdog.obd.Phase
 import com.ccwatchdog.obd.protocol.Pids
@@ -54,7 +53,6 @@ import com.ccwatchdog.presentation.components.LineChart
 import com.ccwatchdog.presentation.components.Panel
 import com.ccwatchdog.presentation.components.PanelShape
 import com.ccwatchdog.presentation.components.StatusChip
-import com.ccwatchdog.presentation.components.SupportStatusChip
 import com.ccwatchdog.presentation.theme.LocalStatusColors
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -65,12 +63,11 @@ private val evFmt = SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault())
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DsgScreen(vm: EventsViewModel = viewModel(), vag: VagViewModel = viewModel()) {
+fun DsgScreen(vm: EventsViewModel = viewModel()) {
     val app = LocalContext.current.applicationContext as WatchdogApp
     val session by app.session.state.collectAsStateWithLifecycle()
     val capture by vm.capture.collectAsStateWithLifecycle()
     val events by vm.events.collectAsStateWithLifecycle()
-    val modules by vag.modules.collectAsStateWithLifecycle()
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
     val c = LocalStatusColors.current
 
@@ -111,19 +108,7 @@ fun DsgScreen(vm: EventsViewModel = viewModel(), vag: VagViewModel = viewModel()
 
         SelectorPanel(app)
 
-        val tcu = modules.firstOrNull { it.address == 0x02 }
-        Panel(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Коробка DQ200", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                SupportStatusChip(if (tcu?.status == SupportStatus.SUPPORTED.name) SupportStatus.SUPPORTED else SupportStatus.UNVERIFIED)
-            }
-            Text(
-                "Остаток сцеплений, температура мехатроника и передача — в «Диагностика → Группы измерений» (блок 02 DSG). " +
-                    "Это новый способ связи с коробкой, на машине ещё не проверен.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        ClutchCard(ready = session.phase == Phase.READY)
 
         Panel(Modifier.fillMaxWidth()) {
             Text("Журнал событий", style = MaterialTheme.typography.titleLarge)

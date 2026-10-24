@@ -24,6 +24,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -132,6 +133,88 @@ fun GroupsSection(ready: Boolean, vm: GroupsViewModel = viewModel()) {
             if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             GroupRow(r)
         }
+    }
+}
+
+/**
+ * Карточка «Сцепления» для экрана DSG: одна кнопка, итог по K1/K2 с нормами и прошлые проверки.
+ * Тот же GroupsViewModel (на уровне активности), что и в «Группах измерений».
+ */
+@Composable
+fun ClutchCard(ready: Boolean, vm: GroupsViewModel = viewModel()) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val history by vm.history.collectAsStateWithLifecycle()
+    val c = LocalStatusColors.current
+    val fmt = remember { java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()) }
+    // Свежие результаты этого запуска, иначе — последняя сохранённая проверка.
+    val fresh = ui.resultsAddress == 0x02 && !ui.running
+    val (k1r, k2r) = if (fresh) KwpGroups.clutchReserve(ui.results) else (history.firstOrNull()?.let { it.k1Reserve to it.k2Reserve } ?: (null to null))
+    val (k1g, k2g) = if (fresh) KwpGroups.clutchGap(ui.results) else (history.firstOrNull()?.let { it.k1Gap to it.k2Gap } ?: (null to null))
+    val shown = listOf(k1r, k2r, k1g, k2g).any { it != null }
+
+    Panel(Modifier.fillMaxWidth()) {
+        Text("Сцепления", style = MaterialTheme.typography.titleLarge)
+        if (ui.running && ui.address == 0x02) {
+            Button(onClick = vm::stop, colors = ButtonDefaults.buttonColors(containerColor = c.error, contentColor = MaterialTheme.colorScheme.onError), modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
+                Text("Остановить · ${ui.progress ?: ""}")
+            }
+        } else {
+            Button(onClick = vm::readClutch, enabled = ready && !ui.running, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
+                Text("Проверить сцепления", style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        if (!ready) Text("Нужна связь с автомобилем (VIECAR).", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        ui.error?.takeIf { ui.resultsAddress == 0x02 }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.error) }
+
+        if (shown) {
+            if (!fresh) history.firstOrNull()?.let { Text("Последняя проверка: ${fmt.format(java.util.Date(it.at))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            ClutchLine("", "K1 (1, 3, 5, 7)", "K2 (2, 4, 6, R)", null, header = true)
+            ClutchLine("Запас хода", mm(k1r), mm(k2r), 1.0, values = k1r to k2r)
+            ClutchLine("Зазор", mm(k1g), mm(k2g), 2.0, values = k1g to k2g)
+            Text(
+                "Запас хода — сколько ещё может пройти выжимной механизм до предела износа (норма больше 1 мм). " +
+                    "Зазор — норма больше 2 мм. Расчёт и нормы — по документу Škoda SSP 94; с VAG-COM пока не сверено.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // Первая запись истории — это и есть показанная выше проверка.
+        val past = history.drop(1)
+        if (past.isNotEmpty()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text("Прошлые проверки (запас хода K1 / K2)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            past.take(5).forEach { r ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(fmt.format(java.util.Date(r.at)), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text("${mm(r.k1Reserve)} / ${mm(r.k2Reserve)}", fontFamily = GaugeFont, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        }
+    }
+}
+
+private fun mm(v: Double?) = v?.let { "%.1f мм".format(it) } ?: "—"
+
+@Composable
+private fun ClutchLine(title: String, k1: String, k2: String, norm: Double?, header: Boolean = false, values: Pair<Double?, Double?> = null to null) {
+    val c = LocalStatusColors.current
+    @Composable
+    fun cell(text: String, v: Double?, m: Modifier) = Text(
+        text,
+        fontFamily = if (header) null else GaugeFont,
+        style = if (header) MaterialTheme.typography.labelMedium else MaterialTheme.typography.headlineSmall,
+        color = when {
+            header -> MaterialTheme.colorScheme.onSurfaceVariant
+            v == null || norm == null -> MaterialTheme.colorScheme.onSurfaceVariant
+            v > norm -> c.ok
+            else -> c.error
+        },
+        modifier = m,
+    )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1.2f))
+        cell(k1, values.first, Modifier.weight(1f))
+        cell(k2, values.second, Modifier.weight(1f))
     }
 }
 

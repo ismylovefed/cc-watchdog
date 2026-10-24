@@ -32,11 +32,39 @@ data class GroupsUi(
     val readAt: Long? = null,
 )
 
+const val CLUTCH_GROUPS = "95, 96, 97, 115, 116, 117"
+private const val KEY_HISTORY = "history"
+
 /** Наборы групп: подписи — по источникам из docs/research (для CDAB/0AM не сверены). */
 val PRESETS: Map<Int, List<Pair<String, String>>> = mapOf(
     0x01 to listOf("Основные" to "1, 3, 14, 20, 115", "Все 1–255" to "1-255"),
-    0x02 to listOf("Сцепления" to "95, 96, 97, 115, 116, 117", "Мехатроник и передача" to "11, 22", "Все 1–255" to "1-255"),
+    0x02 to listOf("Сцепления" to CLUTCH_GROUPS, "Мехатроник и передача" to "11, 22", "Все 1–255" to "1-255"),
 )
+
+/** Одна проверка сцеплений: запас хода и зазор K1/K2, мм (по SSP 94). */
+data class ClutchRecord(val at: Long, val k1Reserve: Double?, val k2Reserve: Double?, val k1Gap: Double?, val k2Gap: Double?) {
+    companion object {
+        private fun org.json.JSONObject.num(k: String) = if (isNull(k) || !has(k)) null else getDouble(k)
+
+        fun toJson(list: List<ClutchRecord>): String = org.json.JSONArray().apply {
+            list.forEach { r ->
+                put(
+                    org.json.JSONObject().put("at", r.at)
+                        .put("k1r", r.k1Reserve ?: org.json.JSONObject.NULL).put("k2r", r.k2Reserve ?: org.json.JSONObject.NULL)
+                        .put("k1g", r.k1Gap ?: org.json.JSONObject.NULL).put("k2g", r.k2Gap ?: org.json.JSONObject.NULL),
+                )
+            }
+        }.toString()
+
+        fun fromJson(s: String?): List<ClutchRecord> = runCatching {
+            val a = org.json.JSONArray(s ?: return emptyList())
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                ClutchRecord(o.getLong("at"), o.num("k1r"), o.num("k2r"), o.num("k1g"), o.num("k2g"))
+            }
+        }.getOrDefault(emptyList())
+    }
+}
 
 /** Чтение групп измерений блоков 01/02 по TP2.0 (только 21 xx). Опрос приборов на это время приостановлен. */
 class GroupsViewModel(app: Application) : AndroidViewModel(app) {
@@ -53,6 +81,27 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
     fun setGroups(s: String) { _ui.value = _ui.value.copy(groups = s) }
 
     fun stop() { job?.cancel() }
+
+    private val prefs = app.getSharedPreferences("clutch", android.content.Context.MODE_PRIVATE)
+    private val _history = MutableStateFlow(ClutchRecord.fromJson(prefs.getString(KEY_HISTORY, null)))
+    /** Прошлые проверки сцеплений, новые первыми. */
+    val history: StateFlow<List<ClutchRecord>> = _history
+
+    /** Проверка сцеплений: блок 02, группы 95–97 и 115–117. */
+    fun readClutch() {
+        if (_ui.value.running) return
+        _ui.value = _ui.value.copy(address = 0x02, groups = CLUTCH_GROUPS)
+        read()
+    }
+
+    private fun saveClutch(results: Map<Int, GroupRead>) {
+        val (k1, k2) = KwpGroups.clutchReserve(results)
+        val (g1, g2) = KwpGroups.clutchGap(results)
+        if (k1 == null && k2 == null && g1 == null && g2 == null) return
+        val list = (listOf(ClutchRecord(System.currentTimeMillis(), k1, k2, g1, g2)) + _history.value).take(30)
+        _history.value = list
+        prefs.edit().putString(KEY_HISTORY, ClutchRecord.toJson(list)).apply()
+    }
 
     fun read() {
         val u = _ui.value
@@ -87,6 +136,7 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
             }
             _ui.value = _ui.value.copy(error = error)
             saveCapability(u.address, results, error)
+            if (u.address == 0x02) saveClutch(results)
         }
     }
 
