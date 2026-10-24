@@ -103,7 +103,7 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
             val r = cmd(c)
             if (r !is AdapterResponse.Lines) return "адаптер не принял $c"
         }
-        val params = tx("A00F8AFF32FF", 1)
+        val params = tx("A0$PARAMS", 1)
         trace += "параметры канала: " + Tp20Client.rawText(params)
         if (Tp20Client.frames(params).none { it.firstOrNull() == 0xA1 }) return "параметры канала не подтверждены (${Tp20Client.rawText(params)})"
         return null
@@ -199,13 +199,31 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
     /** Кадр в шину; с цифрой числа ответов, если адаптер её понимает. */
     private suspend fun tx(hex: String, expect: Int): AdapterResponse {
         lastTx = clock()
+        var r: AdapterResponse? = null
         if (countDigit) {
-            val r = cmd(hex + "%X".format(expect.coerceIn(1, 15)))
-            if (r !is AdapterResponse.Error || !r.message.contains("не распознана")) return r
-            countDigit = false
-            trace += "адаптер не принимает цифру числа ответов — без неё"
+            val first = cmd(hex + "%X".format(expect.coerceIn(1, 15)))
+            if (first !is AdapterResponse.Error || !first.message.contains("не распознана")) {
+                r = first
+            } else {
+                countDigit = false
+                trace += "адаптер не принимает цифру числа ответов — без неё"
+            }
         }
-        return cmd(hex)
+        val resp = r ?: cmd(hex)
+        answerChannelTest(resp)
+        return resp
+    }
+
+    /**
+     * Блок сам проверяет канал: шлёт `A3` и ждёт `A1` с параметрами тестера. Без ответа он перестаёт отвечать
+     * и закрывает канал — это и были потери «каждого ~17-го ответа» (журнал 24.10.2026 17:25:50, DSG).
+     * Служебный кадр транспорта TP2.0, не KWP-запрос.
+     */
+    private suspend fun answerChannelTest(r: AdapterResponse) {
+        if (Tp20Client.frames(r).none { it.size == 1 && it[0] == 0xA3 }) return
+        log.info("TP2.0: проверка канала от блока (A3) → A1")
+        lastTx = clock()
+        cmd("A1" + PARAMS)
     }
 
     private suspend fun cmd(c: String): AdapterResponse {
@@ -217,6 +235,8 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
     companion object {
         /** Максимум кадров в одном ответе адаптера (одна шестнадцатеричная цифра). */
         private const val BURST = 15
+        /** Параметры канала тестера: блок 15 кадров, T1 100 мс, T3 5 мс (для A0 и ответа A1). */
+        private const val PARAMS = "0F8AFF32FF"
         private const val TEMPORARY = "блок временно не принимает канал"
 
         /** Двигатель и коробка — согласие владельца 24.10.2026. */

@@ -24,11 +24,16 @@ private class FakeTp20Ecu(
     private var refuseOpens: Int = 0,
     /** Потерять второй кадр данных первого ответа (адаптер не слушал), без повтора от блока. */
     private var dropOnce: Boolean = false,
+    /** Как DSG 0AM: после N-го ответа блок шлёт A3 и молчит, пока не получит A1 (журнал 24.10.2026 17:25). */
+    private val channelTestAfter: Int? = null,
     private val answer: (List<Int>) -> List<Int>,
 ) : AdapterProtocol {
     val sent = mutableListOf<String>()
     val kwp = mutableListOf<List<Int>>()
     var opens = 0
+    private var replies = 0
+    private var awaitA1 = false
+    private var silent = false
     private var rxSeq = 0
     private var txSeq = 0
 
@@ -44,8 +49,15 @@ private class FakeTp20Ecu(
             hex = hex.dropLast(1)
         }
         val b = hex.chunked(2).map { it.toInt(16) }
+        if (awaitA1) {
+            awaitA1 = false
+            if (b[0] == 0xA1) return AdapterResponse.NoData
+            silent = true
+        }
+        if (silent && !(b.size == 7 && b[1] == 0xC0)) return AdapterResponse.NoData
         return when {
             b.size == 7 && b[1] == 0xC0 -> {
+                silent = false
                 opens++
                 if (refuseOpens > 0) {
                     refuseOpens--
@@ -76,6 +88,11 @@ private class FakeTp20Ecu(
                     txSeq = (txSeq + 1) and 0x0F
                 }
                 dropOnce = false
+                replies++
+                if (replies == channelTestAfter) {
+                    out += "300 A3"
+                    awaitA1 = true
+                }
                 lines(*out.toTypedArray())
             }
             else -> AdapterResponse.NoData
@@ -148,6 +165,14 @@ class Tp20GroupReaderTest {
         assertEquals("14.20 В", r.fields[4].display.replace(',', '.'))
         assertTrue("B41" in proto.sent) // подтверждение последнего кадра (номер 3 → B4)
         assertTrue("1000022173F" in proto.sent) // ждём до 15 кадров, а не 4
+    }
+
+    @Test fun answersEcuChannelTestSoChannelStaysAlive() = runTest {
+        val ecu = FakeTp20Ecu(0x02, channelTestAfter = 1, answer = ::dsg)
+        val reads = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { s -> listOf(97, 96, 97).map { s.read(it) } }.getOrThrow()
+        assertTrue(reads.all { it is GroupRead.Ok })
+        assertEquals(1, ecu.opens) // без переоткрытия канала
+        assertTrue("A10F8AFF32FF" in ecu.sent)
     }
 
     @Test fun retriesOpenOnTemporaryRefusal() = runTest {
