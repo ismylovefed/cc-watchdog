@@ -221,6 +221,35 @@ class Tp20GroupReaderTest {
         assertFalse(proto.sent.any { it.startsWith("A3") }) // без лишнего «слушания» и переоткрытия
     }
 
+    /** Журнал 18:56:38: BLE исказил заголовок кадра «24» — кадр пропал, остальные пришли. */
+    @Test fun garbledFrameSkipsOneReadWithoutReopening() = runTest {
+        var n = 0
+        val proto = object : com.ccwatchdog.obd.elm.AdapterProtocol {
+            val sent = mutableListOf<String>()
+            override suspend fun initialize(onStep: (InitStep) -> Unit) = InitReport(emptyList(), true, null, null, true, null, true)
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse {
+                sent += command
+                return when {
+                    command == "ATDPN" -> lines("A6")
+                    command.startsWith("AT") -> lines("OK")
+                    command.startsWith("01C0") -> lines("201 00 D0 00 03 40 07 01")
+                    command.startsWith("A0") -> lines("300 A1 0F 8A FF 4A FF")
+                    command.startsWith("1000022114") -> lines(
+                        "300 B1", "&&LH 00 1A 61 14 22 4B 80", "300 21 22 4B 80 22 4B 80 22", "300 22 4B 80 25 00 00 25 00", "300 13 00 25 00 00 25 00 00",
+                    )
+                    command.startsWith("1100022114") -> { n++; lines("300 B2", "300 24 00 1A 61 14 22 4B 80", "300 25 22 4B 80 22 4B 80 22", "300 26 4B 80 25 00 00 25 00", "300 17 00 25 00 00 25 00 00") }
+                    else -> AdapterResponse.NoData
+                }
+            }
+        }
+        val reads = Tp20GroupReader(proto, log, clock = { 0L }).session(0x01) { s -> listOf(s.read(20), s.read(20)) }.getOrThrow()
+        assertTrue(reads[0] is GroupRead.Failed)
+        assertTrue(reads[1] is GroupRead.Ok)
+        assertEquals(1, n)
+        assertEquals(1, proto.sent.count { it.startsWith("01C0") }) // канал не переоткрывался
+        assertTrue("B41" in proto.sent) // пришедший последний кадр подтверждён
+    }
+
     @Test fun retriesOpenOnTemporaryRefusal() = runTest {
         val ecu = FakeTp20Ecu(0x01, refuseOpens = 2) { listOf(0x61, 1, 0x01, 50, 80) }
         val r = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x01) { it.read(1) }.getOrThrow()
@@ -228,13 +257,13 @@ class Tp20GroupReaderTest {
         assertEquals(3, ecu.opens)
     }
 
-    @Test fun lostFrameReopensChannelAndRereadsSameGroup() = runTest {
+    /** Пропал кадр из середины ответа: это чтение пропускается, канал не переоткрывается (одна точка вместо ~5 с). */
+    @Test fun lostMiddleFrameSkipsReadWithoutReopening() = runTest {
         val ecu = FakeTp20Ecu(0x02, dropOnce = true, answer = ::dsg)
         val reads = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { s -> listOf(97, 96).map { s.read(it) } }.getOrThrow()
-        assertTrue(reads[0] is GroupRead.Ok)
+        assertTrue(reads[0] is GroupRead.Failed)
         assertTrue(reads[1] is GroupRead.Ok)
-        assertEquals(2, ecu.opens)
-        assertEquals(listOf(listOf(0x21, 97), listOf(0x21, 97), listOf(0x21, 96)), ecu.kwp)
+        assertEquals(1, ecu.opens)
     }
 
     /** Ответы с машины 24.10.2026. */

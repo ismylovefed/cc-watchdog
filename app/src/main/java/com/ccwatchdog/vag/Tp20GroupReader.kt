@@ -156,8 +156,14 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         return r
     }
 
-    private fun parseOrIncomplete(group: Int, msg: IntArray?): GroupRead =
-        if (broken) GroupRead.Failed(group, "ответ пришёл не целиком") else KwpGroups.parse(group, msg)
+    private fun parseOrIncomplete(group: Int, msg: IntArray?): GroupRead = when {
+        broken -> GroupRead.Failed(group, "ответ пришёл не целиком")
+        lostFrame -> GroupRead.Failed(group, "кадр потерян (помехи связи)")
+        else -> KwpGroups.parse(group, msg)
+    }
+
+    /** Последний ответ пропущен из-за потерянного кадра; канал при этом в порядке. */
+    private var lostFrame = false
 
     /** Проверка канала A3 → A1, если с прошлой передачи прошло больше 0,5 с (иначе шлюз закроет канал). */
     private suspend fun keepAlive() {
@@ -173,6 +179,7 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
      */
     private suspend fun request(kwp: List<Int>): IntArray? {
         check(allowed(kwp)) { "запрос не разрешён: $kwp" }
+        lostFrame = false
         val frame = dataFrame(txSeq, kwp)
         txSeq = (txSeq + 1) and 0x0F
         // Быстрый блок: группа двигателя — 26 байт = подтверждение + 4 кадра; дальше — выученное число.
@@ -189,9 +196,22 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
                 when {
                     f[0] == 0xA8 -> { trace += "блок закрыл канал"; return null }
                     op in 0x0..0x3 -> {
-                        // Повтор уже принятого кадра (наше подтверждение опоздало) — пропускаем.
                         val exp = rxSeq
-                        if (exp != null && seq != exp) continue
+                        if (exp != null && seq != exp) {
+                            // Номер «впереди» ожидаемого — кадр пропал (помехи BLE, журнал 24.10.2026 18:56:38).
+                            // Блок повторяет только последний кадр, восстановить ответ нельзя: подтверждаем, ответ
+                            // пропускаем, канал остаётся живым (иначе блок закроет его через ~2,5 с).
+                            if ((seq - exp) and 0x0F in 1..7 && (op == 0x0 || op == 0x1)) {
+                                rxSeq = (seq + 1) and 0x0F
+                                tx("B%X".format(rxSeq), 1)
+                                flushChannelTest()
+                                trace += "кадр ответа на ${kwp.joinToString(" ") { "%02X".format(it) }} потерян (помехи связи) — пропущен"
+                                lostFrame = true
+                                return null
+                            }
+                            // Повтор уже принятого кадра (наше подтверждение опоздало) — пропускаем.
+                            continue
+                        }
                         rxSeq = (seq + 1) and 0x0F
                         data += f.drop(1)
                         if (op == 0x0 || op == 0x1) needAck = rxSeq
