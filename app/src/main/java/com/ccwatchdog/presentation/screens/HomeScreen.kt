@@ -85,7 +85,6 @@ fun HomeScreen(onOpenConnection: () -> Unit, conn: ConnectionViewModel = viewMod
                 VehicleHero(vehicle, session, Modifier.fillMaxWidth())
                 ConnectCard(conn, session, onOpenConnection, Modifier.fillMaxWidth())
             }
-            RecentEvents()
         }
     }
 }
@@ -119,6 +118,7 @@ private fun VehicleHero(v: VehicleInfo, s: SessionState, modifier: Modifier) {
             Text(it.vin, fontFamily = GaugeFont, style = MaterialTheme.typography.titleMedium, color = c.live)
             v.vinSource?.let { src -> Text("VIN: $src", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
+        v.ecus.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
@@ -273,25 +273,3 @@ internal fun InfoLine(label: String, value: String) {
     }
 }
 
-@Composable
-private fun RecentEvents(vm: EventsViewModel = viewModel()) {
-    val events by vm.events.collectAsStateWithLifecycle()
-    val fmt = remember { java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault()) }
-    Panel(Modifier.fillMaxWidth()) {
-        Text("Последние события", style = MaterialTheme.typography.titleLarge)
-        if (events.isEmpty()) {
-            EmptyState(
-                Icons.Outlined.EventNote,
-                "Событий пока нет",
-                "Здесь появятся отмеченные вами эпизоды: рывок DSG, звук, предупреждение (экран «DSG»).",
-            )
-        } else {
-            events.take(3).forEach { e ->
-                InfoLine(
-                    "${EventsViewModel.typeTitle(e.type)}, ${fmt.format(java.util.Date(e.timestamp))}",
-                    e.comment ?: e.moment?.let(EventsViewModel::momentText) ?: "без данных",
-                )
-            }
-        }
-    }
-}

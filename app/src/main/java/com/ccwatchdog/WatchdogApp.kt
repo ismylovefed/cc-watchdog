@@ -46,6 +46,17 @@ class WatchdogApp : Application() {
         appScope.launch {
             runCatching { recorder.recoverInterrupted() }
         }
+        // При каждом подключении — кто это: VIN и блоки по OBD 09 (только чтение; разрешено 24.10.2026).
+        appScope.launch {
+            session.state.map { it.phase }.distinctUntilChanged().collect { phase ->
+                if (phase == com.ccwatchdog.obd.Phase.READY) {
+                    kotlinx.coroutines.delay(1500) // дать опросу приборов выйти на обнаружение блоков
+                    runCatching { liveData.exclusive { com.ccwatchdog.vehicle.VehicleIdReader(it).read() } }
+                        .onFailure { exchangeLog.error("идентификация (09 02): ${it.message}") }
+                        .getOrNull()?.let(vehicle::apply)
+                }
+            }
+        }
         appScope.launch {
             // Foreground-сервис живёт ровно столько, сколько идёт запись.
             recorder.state.map { it.active }.distinctUntilChanged().collect { active ->
