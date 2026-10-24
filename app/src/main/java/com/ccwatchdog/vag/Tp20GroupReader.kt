@@ -213,8 +213,18 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
                 }
                 return msg
             }
-            // Подтверждение середины сообщения или «послушать ещё» (A3 → A1; блок заодно повторит неподтверждённые кадры).
-            resp = if (needAck != null) tx("B%X".format(needAck), BURST) else tx("A3", BURST)
+            // Подтверждение середины сообщения, ответ A1 на A3 блока или «послушать ещё» (A3 → A1).
+            // Ответ на любую из этих команд — тоже часть сообщения: недостающий кадр приходит именно в нём
+            // (журнал 24.10.2026 18:17:06: «1F …» пришёл в ответ на наш A1 и раньше отбрасывался).
+            resp = when {
+                needAck != null -> tx("B%X".format(needAck), BURST)
+                channelTestPending -> {
+                    channelTestPending = false
+                    log.info("TP2.0: проверка канала от блока (A3) → A1, ответ не собран — слушаем")
+                    tx("A1$PARAMS", BURST)
+                }
+                else -> tx("A3", BURST)
+            }
         }
         broken = true
         trace += "ответ на ${kwp.joinToString(" ") { "%02X".format(it) }} не собран: принято ${data.size} байт"
@@ -223,7 +233,7 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
 
     /** Кадр в шину; с цифрой числа ответов, если адаптер её понимает. */
     private suspend fun tx(hex: String, expect: Int): AdapterResponse {
-        if (!hex.startsWith("B")) flushChannelTest()
+        if (!hex.startsWith("B") && !hex.startsWith("A1")) flushChannelTest()
         lastTx = clock()
         var r: AdapterResponse? = null
         if (countDigit) {

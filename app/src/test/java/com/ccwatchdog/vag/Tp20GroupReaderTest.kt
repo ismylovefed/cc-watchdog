@@ -192,6 +192,32 @@ class Tp20GroupReaderTest {
         assertFalse(ecu.sent.any { it.startsWith("1000022173") && it.endsWith("F") })
     }
 
+    /** Журнал 18:17:06: A3 блока посреди ответа съел место последнего кадра, а тот пришёл в ответ на наш A1. */
+    @Test fun missingLastFrameArrivesAfterA1() = runTest {
+        val proto = object : AdapterProtocol {
+            val sent = mutableListOf<String>()
+            override suspend fun initialize(onStep: (InitStep) -> Unit) = InitReport(emptyList(), true, null, null, true, null, true)
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse {
+                sent += command
+                return when {
+                    command == "ATDPN" -> lines("A6")
+                    command.startsWith("AT") -> lines("OK")
+                    command.startsWith("01C0") -> lines("201 00 D0 00 03 40 07 01")
+                    command.startsWith("A0") -> lines("300 A1 0F 8A FF 4A FF")
+                    command.startsWith("1000022173") -> lines(
+                        "300 B1", "300 20 00 1A 61 73 01 C8 91", "300 21 21 85 D3 12 FA C5 12", "300 A3", "300 22 FA 9E 1F A0 18 05 6B",
+                    )
+                    command == "A10F8AFF32FFF" -> lines("300 13 A0 1F 50 30 10 FF 05")
+                    else -> AdapterResponse.NoData
+                }
+            }
+        }
+        val r = Tp20GroupReader(proto, log, clock = { 0L }).session(0x01) { it.read(115) }.getOrThrow() as GroupRead.Ok
+        assertEquals(8, r.fields.size)
+        assertTrue("B41" in proto.sent) // последний кадр подтверждён
+        assertFalse(proto.sent.any { it.startsWith("A3") }) // без лишнего «слушания» и переоткрытия
+    }
+
     @Test fun retriesOpenOnTemporaryRefusal() = runTest {
         val ecu = FakeTp20Ecu(0x01, refuseOpens = 2) { listOf(0x61, 1, 0x01, 50, 80) }
         val r = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x01) { it.read(1) }.getOrThrow()
