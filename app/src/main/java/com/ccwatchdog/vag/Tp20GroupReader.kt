@@ -69,20 +69,34 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
     private suspend fun openWithRetry(): String? {
         var err = open(address)
         var attempt = 0
-        while (err != null && err.startsWith(TEMPORARY) && attempt < 3) {
+        // Двигатель отвечает D7 ~5–7 с после остановки OBD-опроса (журнал 24.10.2026 18:02:58–18:03:05).
+        while (err != null && err.startsWith(TEMPORARY) && attempt < 6) {
             attempt++
-            trace += "повтор открытия через 2,5 с ($attempt/3)"
-            delay(2500)
+            trace += "повтор открытия через 1,5 с ($attempt/6)"
+            delay(1500)
             err = open(address)
         }
         return err
     }
+
+    /**
+     * Сколько блок ждёт нашего подтверждения (T1 из его A1), мс. Двигатель: 8A = 100 мс, DSG: CA = 1000 мс.
+     * Короткое T1 — «быстрый» блок: адаптеру нужно точное число кадров, иначе он ждёт ATST (100 мс) после
+     * последнего кадра, подтверждение опаздывает, блок повторяет кадр и шлёт A3 (журнал 18:03:07).
+     */
+    private var ecuT1Ms = 1000
+    private val fast get() = ecuT1Ms < 300
+    /** Число кадров ответа (подтверждение + данные), выученное по прошлому ответу на тот же запрос. */
+    private val expected = mutableMapOf<List<Int>, Int>()
+    /** Блок прислал A3 — ответить A1 сразу после текущего подтверждения (подтверждение важнее по времени). */
+    private var channelTestPending = false
 
     /** null — канал открыт; иначе причина. */
     private suspend fun open(address: Int): String? {
         txSeq = 0
         rxSeq = null
         sessionTried = false
+        channelTestPending = false
         val setup = listOf("ATH1", "ATPBC001", "ATSPB", "ATCAF0", "ATCFC0", "ATAT0", "ATST19", "ATSH200", "ATCRA%03X".format(0x200 + address))
         for (c in setup) {
             val r = cmd(c)
@@ -105,7 +119,13 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         }
         val params = tx("A0$PARAMS", 1)
         trace += "параметры канала: " + Tp20Client.rawText(params)
-        if (Tp20Client.frames(params).none { it.firstOrNull() == 0xA1 }) return "параметры канала не подтверждены (${Tp20Client.rawText(params)})"
+        val a1 = Tp20Client.frames(params).firstOrNull { it.firstOrNull() == 0xA1 }
+            ?: return "параметры канала не подтверждены (${Tp20Client.rawText(params)})"
+        a1.getOrNull(2)?.let { t1 ->
+            val unitUs = intArrayOf(100, 1_000, 10_000, 100_000)[t1 shr 6]
+            ecuT1Ms = (t1 and 0x3F) * unitUs / 1000
+        }
+        if (fast) trace += "блок ждёт подтверждение $ecuT1Ms мс — точный счёт кадров"
         return null
     }
 
@@ -155,7 +175,9 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         check(allowed(kwp)) { "запрос не разрешён: $kwp" }
         val frame = dataFrame(txSeq, kwp)
         txSeq = (txSeq + 1) and 0x0F
-        var resp = tx(frame, BURST)
+        // Быстрый блок: группа двигателя — 26 байт = подтверждение + 4 кадра; дальше — выученное число.
+        val first = if (fast) expected[kwp] ?: if (kwp[0] == 0x21) 5 else 2 else BURST
+        var resp = tx(frame, first)
         val data = mutableListOf<Int>()
         repeat(12) {
             var needAck: Int? = null
@@ -179,7 +201,10 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
             }
             if (last) {
                 needAck?.let { tx("B%X".format(it), 1) }
+                flushChannelTest()
                 val msg = Tp20Client.assemble(data)
+                // Подтверждение блока + кадры данных (по 7 байт, с 2 байтами длины).
+                expected[kwp] = (1 + (data.size + 6) / 7).coerceIn(1, BURST)
                 // 7F xx 78 — «ответ готовится»: ждём настоящий.
                 if (msg != null && msg.size >= 3 && msg[0] == 0x7F && msg[2] == 0x78) {
                     data.clear()
@@ -198,6 +223,7 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
 
     /** Кадр в шину; с цифрой числа ответов, если адаптер её понимает. */
     private suspend fun tx(hex: String, expect: Int): AdapterResponse {
+        if (!hex.startsWith("B")) flushChannelTest()
         lastTx = clock()
         var r: AdapterResponse? = null
         if (countDigit) {
@@ -210,17 +236,19 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
             }
         }
         val resp = r ?: cmd(hex)
-        answerChannelTest(resp)
+        if (Tp20Client.frames(resp).any { it.size == 1 && it[0] == 0xA3 }) channelTestPending = true
         return resp
     }
 
     /**
      * Блок сам проверяет канал: шлёт `A3` и ждёт `A1` с параметрами тестера. Без ответа он перестаёт отвечать
      * и закрывает канал — это и были потери «каждого ~17-го ответа» (журнал 24.10.2026 17:25:50, DSG).
+     * Отвечаем после подтверждения данных, а не до него (журнал 18:03:07: A1 первым — подтверждение опоздало).
      * Служебный кадр транспорта TP2.0, не KWP-запрос.
      */
-    private suspend fun answerChannelTest(r: AdapterResponse) {
-        if (Tp20Client.frames(r).none { it.size == 1 && it[0] == 0xA3 }) return
+    private suspend fun flushChannelTest() {
+        if (!channelTestPending) return
+        channelTestPending = false
         log.info("TP2.0: проверка канала от блока (A3) → A1")
         lastTx = clock()
         cmd("A1" + PARAMS)
