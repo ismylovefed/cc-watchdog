@@ -48,7 +48,8 @@ fun GroupsSection(ready: Boolean, vm: GroupsViewModel = viewModel()) {
     Panel(Modifier.fillMaxWidth()) {
         Text("Группы измерений", style = MaterialTheme.typography.titleLarge)
         Text(
-            "Как в VAG-COM: блок считает значения сам и отдаёт по запросу. Только чтение, приборы на это время на паузе.",
+            "Как в VAG-COM: блок считает значения сам и отдаёт по запросу. Только чтение, приборы на это время на паузе. " +
+                "«Записывать» — группы читаются по кругу до «Стоп» (до 10 мин), получается CSV.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -92,9 +93,24 @@ fun GroupsSection(ready: Boolean, vm: GroupsViewModel = viewModel()) {
                     onClick = vm::stop,
                     colors = ButtonDefaults.buttonColors(containerColor = c.error, contentColor = MaterialTheme.colorScheme.onError),
                     modifier = Modifier.heightIn(min = 56.dp),
-                ) { Text("Остановить") }
+                ) { Text(if (ui.recording) "Стоп записи" else "Остановить") }
             } else {
                 Button(onClick = vm::read, enabled = ready, modifier = Modifier.heightIn(min = 56.dp)) { Text("Прочитать") }
+                OutlinedButton(onClick = vm::record, enabled = ready, modifier = Modifier.heightIn(min = 56.dp)) { Text("Записывать") }
+            }
+            if (!ui.running && ui.recorded != null) {
+                OutlinedButton(
+                    onClick = {
+                        vm.recordingFile()?.let { (name, text) ->
+                            runCatching { context.startActivity(ReportExporter.shareIntent(context, name, text, "text/csv", "Отправить запись")) }
+                                .onFailure {
+                                    val msg = runCatching { "Сохранено: " + ReportExporter.saveToDownloads(context, name, text) }.getOrElse { e -> "Ошибка: ${e.message}" }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 56.dp),
+                ) { Text("Отправить запись (${ui.recorded} строк)…") }
             }
             OutlinedButton(
                 onClick = {
