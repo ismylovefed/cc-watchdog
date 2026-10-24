@@ -7,8 +7,8 @@ import kotlin.math.abs
  * Формулы — по общедоступной таблице blafusel.de (не документация VW), на этой машине не сверены:
  * в интерфейсе и отчёте всегда показываются и исходные байты.
  */
-data class GroupField(val type: Int, val a: Int, val b: Int) {
-    val raw: String get() = "%02X %02X %02X".format(type, a, b)
+data class GroupField(val type: Int, val a: Int, val b: Int, val text: String? = null) {
+    val raw: String get() = if (text != null) "%02X %02X …".format(type, a) else "%02X %02X %02X".format(type, a, b)
 
     /** Значение и единица; null — тип неизвестен, показываются только байты. */
     fun decode(): Pair<String, String>? {
@@ -37,8 +37,12 @@ data class GroupField(val type: Int, val a: Int, val b: Int) {
             0x17 -> n(bv / 256 * av, 1) to "%"
             0x19 -> n(bv * 1.421 + av / 182, 2) to "г/с"
             0x1A -> n(bv - av, 0) to "°C"
+            0x1B -> n((bv - 128) * 0.01 * av, 1) to "°"
             0x21 -> n(if (a == 0) 100 * bv else 100 * bv / av, 1) to "%"
-            0x22 -> n((bv - 128) * 0.01 * av, 1) to "кВт"
+            // «°KW» в VCDS — градусы коленвала (откаты 020, фазы 091), не киловатты.
+            0x22 -> n((bv - 128) * 0.01 * av, 1) to "° кв"
+            // 25 00 00 — пустое поле (так блоки дополняют группу).
+            0x25 -> if (a == 0 && b == 0) "—" to "" else null
             0x23 -> n(0.01 * av * bv, 2) to "л/ч"
             0x36 -> n(av * 256 + bv, 0) to ""
             // Типы DQ200 (группы 95–97, 115–117), выведены сверкой с примерами Škoda SSP 94 по ответам этой машины
@@ -52,7 +56,7 @@ data class GroupField(val type: Int, val a: Int, val b: Int) {
     /** Числовое значение (для расчётов вроде остатка сцепления); null — не число. */
     val number: Double? get() = decode()?.takeIf { it.second != "биты" }?.first?.replace(',', '.')?.toDoubleOrNull()
 
-    val display: String get() = decode()?.let { (v, u) -> if (u.isEmpty()) v else "$v $u" } ?: "тип %02X".format(type)
+    val display: String get() = text ?: decode()?.let { (v, u) -> if (u.isEmpty()) v else "$v $u" } ?: "тип %02X".format(type)
 
     private fun printable(c: Int) = if (c in 0x20..0x7E) c.toChar().toString() else "·"
 }
@@ -72,9 +76,30 @@ object KwpGroups {
     fun parse(group: Int, msg: IntArray?): GroupRead = when {
         msg == null || msg.isEmpty() -> GroupRead.Failed(group, "нет ответа")
         msg[0] == 0x7F && msg.size >= 3 -> GroupRead.Negative(group, msg[2])
-        msg[0] == 0x61 && msg.size >= 2 && msg[1] == group ->
-            GroupRead.Ok(group, msg.drop(2).chunked(3).filter { it.size == 3 }.map { GroupField(it[0], it[1], it[2]) })
+        // DSG 0AM на группы 129–255 отвечает «61 21 12» / «61 21 31» — коды отказа в положительном ответе (24.10.2026).
+        msg[0] == 0x61 && msg.size == 3 && msg[1] == 0x21 && group != 0x21 -> GroupRead.Negative(group, msg[2])
+        msg[0] == 0x61 && msg.size >= 2 && msg[1] == group -> GroupRead.Ok(group, fields(msg))
         else -> GroupRead.Failed(group, "неожиданный ответ: " + msg.joinToString(" ") { "%02X".format(it) })
+    }
+
+    /** Поля по 3 байта; тип 5F — текст: `5F <длина> <ASCII…>` (VIN, номера ПО — двигатель 81, DSG 41/42/50/80–84). */
+    private fun fields(msg: IntArray): List<GroupField> {
+        val out = mutableListOf<GroupField>()
+        var i = 2
+        while (i + 2 < msg.size) {
+            if (msg[i] == 0x5F) {
+                val n = msg[i + 1]
+                val end = minOf(msg.size, i + 2 + n)
+                val text = (i + 2 until end).map { msg[it] }.map { if (it in 0x20..0x7E) it.toChar() else ' ' }
+                    .joinToString("").replace(Regex("\\s+"), " ").trim()
+                out += GroupField(0x5F, n, msg.getOrElse(i + 2) { 0 }, text.ifEmpty { "—" })
+                i = end
+                continue
+            }
+            out += GroupField(msg[i], msg[i + 1], msg[i + 2])
+            i += 3
+        }
+        return out
     }
 
     /** «1, 3, 20-23» → [1, 3, 20, 21, 22, 23]; только 1–255. */

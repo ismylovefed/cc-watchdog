@@ -157,12 +157,28 @@ class Tp20GroupReaderTest {
         assertEquals(3, ecu.opens)
     }
 
-    @Test fun lostFrameMarksReadFailedAndReopensChannel() = runTest {
+    @Test fun lostFrameReopensChannelAndRereadsSameGroup() = runTest {
         val ecu = FakeTp20Ecu(0x02, dropOnce = true, answer = ::dsg)
         val reads = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { s -> listOf(97, 96).map { s.read(it) } }.getOrThrow()
-        assertTrue(reads[0] is GroupRead.Failed)
+        assertTrue(reads[0] is GroupRead.Ok)
         assertTrue(reads[1] is GroupRead.Ok)
         assertEquals(2, ecu.opens)
+        assertEquals(listOf(listOf(0x21, 97), listOf(0x21, 97), listOf(0x21, 96)), ecu.kwp)
+    }
+
+    /** Ответы с машины 24.10.2026. */
+    @Test fun parsesTextFieldsAndDsgRefusals() {
+        // Двигатель, группа 81: VIN текстом (5F, длина 0x28) и обычные поля после него.
+        val vin = "WVWZZZ3CZDE000001 VWZCZ00000000 <     >".map { it.code }
+        val msg = (listOf(0x61, 81, 0x5F, vin.size) + vin + listOf(0x05, 0x0A, 0x9C)).toIntArray()
+        val r = KwpGroups.parse(81, msg) as GroupRead.Ok
+        assertEquals("WVWZZZ3CZDE000001 VWZCZ00000000 < >", r.fields[0].display)
+        assertEquals("56.0 °C", r.fields[1].display.replace(',', '.'))
+        // DSG 0AM на несуществующие группы 129+ отвечает «61 21 12».
+        assertEquals(GroupRead.Negative(129, 0x12), KwpGroups.parse(129, intArrayOf(0x61, 0x21, 0x12)))
+        // Пустое поле и градусы коленвала (откаты 020).
+        assertEquals("—", GroupField(0x25, 0, 0).display)
+        assertEquals("0.0 ° кв", GroupField(0x22, 0x4B, 0x80).display.replace(',', '.'))
     }
 
     @Test fun dq200TypesMatchSsp94Examples() {

@@ -111,6 +111,14 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
 
     /** Чтение одной группы; при отказе — один раз стандартная сессия 10 89 и повтор. */
     suspend fun read(group: Int): GroupRead {
+        val r = readOnce(group)
+        if (!broken) return r
+        // Примерно каждый 17-й ответ теряется (дампы 24.10.2026) — канал заново и та же группа ещё раз.
+        trace += "группа $group: повтор после переоткрытия канала"
+        return readOnce(group)
+    }
+
+    private suspend fun readOnce(group: Int): GroupRead {
         if (broken) {
             trace += "перед группой $group: канал открыт заново после потери кадров"
             proto.send("A8", 2000, 0).also { if (it is AdapterResponse.Disconnected) throw Disconnected() }
