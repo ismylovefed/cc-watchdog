@@ -210,6 +210,10 @@ class Tp20GroupReaderTest {
         assertEquals(249.9, GroupField(0x5E, 0x15, 0xF7).number!!, 1e-9)
         assertEquals(0.0, GroupField(0x5E, 0x01, 0x80).number!!, 1e-9)
         assertEquals(25.8, GroupField(0x66, 0x02, 0x81).number!!, 1e-9)
+        // G510: холодный замер 24.10.2026 при +8 °C и после часа на ХХ; отрицательные значения тоже бывают.
+        assertEquals(9.4, GroupField(0x9F, 0x5E, 0x80).number!!, 1e-9)
+        assertEquals(36.4, GroupField(0x9F, 0x6C, 0x81).number!!, 1e-9)
+        assertEquals(-16.6, GroupField(0x9F, 0x5A, 0x7F).number!!, 1e-9)
     }
 
     @Test fun startsStandardSessionOnlyAfterRefusal() = runTest {
