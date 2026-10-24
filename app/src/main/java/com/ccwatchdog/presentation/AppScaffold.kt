@@ -185,6 +185,7 @@ private fun railLabel(d: Destination) = when (d) {
 @Composable
 private fun Content(current: Destination, navigate: (Destination) -> Unit, compact: Boolean, modifier: Modifier) {
     Column(modifier.fillMaxSize()) {
+        com.ccwatchdog.presentation.screens.AlertBanner()
         // Приборам — вся высота: заголовок раздела там не нужен, вкладки экранов сами служат заголовком.
         if (current != Destination.Gauges) Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(bottom = 8.dp),

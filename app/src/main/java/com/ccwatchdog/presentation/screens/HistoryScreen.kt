@@ -93,12 +93,16 @@ private fun SessionList(vm: HistoryViewModel, onOpen: (Long) -> Unit) {
             )
             RecordButton()
         }
-        if (list.isEmpty()) {
-            Panel(Modifier.fillMaxWidth()) {
-                EmptyState(Icons.Outlined.Route, "Записей нет", "Подключитесь к автомобилю и нажмите «Запись» здесь или на экране «Приборы».")
-            }
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Заправки и записи прокручиваются вместе — на Teyes (500 dp по высоте) списку иначе не хватает места.
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "fuel") { FuelPanel() }
+            if (list.isEmpty()) {
+                item(key = "empty") {
+                    Panel(Modifier.fillMaxWidth()) {
+                        EmptyState(Icons.Outlined.Route, "Записей нет", "Подключитесь к автомобилю и нажмите «Запись» здесь или на экране «Приборы».")
+                    }
+                }
+            } else {
                 items(list, key = { it.id }) { SessionRow(it) { onOpen(it.id) } }
             }
         }
@@ -162,6 +166,15 @@ private fun SessionDetailView(vm: HistoryViewModel, d: SessionDetail, onBack: ()
             InfoLine("Длительность", s.endedAtMillis?.let { duration(it - s.startedAtMillis) } ?: "запись идёт")
             InfoLine("Адаптер / ЭБУ", listOfNotNull(s.adapterName, s.ecu).joinToString(" · ").ifEmpty { "—" })
             InfoLine("Протокол", s.protocol ?: "—")
+            d.trip?.let { t ->
+                t.distanceKm?.let { km ->
+                    InfoLine("Расстояние", "%.1f км (%s)".format(km, d.speedSource ?: "по скорости") + if (t.gapSeconds > 0) ", пропуски ${t.gapSeconds} с — может быть больше" else "")
+                }
+                t.odometerKm?.let { InfoLine("По пробегу с шины", "%.0f км (шаг 1 км)".format(it)) }
+                t.avgSpeedKmh?.let { InfoLine("Средняя скорость", "%.0f км/ч".format(it)) }
+                t.maxSpeedKmh?.let { InfoLine("Максимальная скорость", "%.0f км/ч".format(it)) }
+                if (t.distanceKm == null && t.odometerKm == null) InfoLine("Расстояние", "нет данных скорости в записи (поставьте скорость на экран «Приборы» или слушайте шину CAN)")
+            }
             if (s.interrupted) InfoLine("Состояние", "прервана (без «Стоп»)")
             if (s.comment != null) InfoLine("Комментарий", s.comment)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

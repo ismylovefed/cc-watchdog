@@ -41,6 +41,7 @@ class WatchdogApp : Application() {
         liveData.start()
         com.ccwatchdog.vag.GroupLiveSource(appScope, liveData, exchangeLog).start()
         dashboards.ensureTpPages()
+        alerts.start()
         // Новые блоки после обнаружения получают свой экран приборов.
         appScope.launch { liveData.state.map { it.discovery }.distinctUntilChanged().collect { dashboards.ensureForDiscovery(it) } }
         // Когда шина CAN впервые открыта — экран с её подтверждёнными сигналами.
@@ -120,4 +121,23 @@ class WatchdogApp : Application() {
     val dashboards by lazy { DashboardStore(getSharedPreferences("dashboards", Context.MODE_PRIVATE)) }
 
     val vehicle by lazy { com.ccwatchdog.data.VehicleStore(getSharedPreferences("vehicle", Context.MODE_PRIVATE)) }
+
+    val refuels by lazy { com.ccwatchdog.data.RefuelStore(getSharedPreferences("fuel", Context.MODE_PRIVATE)) }
+
+    val alertStore by lazy { com.ccwatchdog.data.AlertStore(getSharedPreferences("alerts", Context.MODE_PRIVATE)) }
+
+    val alerts by lazy {
+        val readings = kotlinx.coroutines.flow.MutableStateFlow(liveData.state.value.readings)
+        appScope.launch { liveData.state.collect { readings.value = it.readings } }
+        com.ccwatchdog.data.AlertMonitor(appScope, readings, alertStore, beep = ::beep)
+    }
+
+    /** Сигнал предупреждения: системный тон, громкость потока уведомлений. */
+    private fun beep() {
+        runCatching {
+            val tg = android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 100)
+            tg.startTone(android.media.ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 900)
+            appScope.launch { kotlinx.coroutines.delay(1200); tg.release() }
+        }
+    }
 }

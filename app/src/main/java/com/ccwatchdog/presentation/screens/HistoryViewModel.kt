@@ -10,6 +10,9 @@ import com.ccwatchdog.data.PidStats
 import com.ccwatchdog.data.RecordingSession
 import com.ccwatchdog.data.SessionSummary
 import com.ccwatchdog.domain.ChartPoint
+import com.ccwatchdog.data.TripMath
+import com.ccwatchdog.data.TripStats
+import com.ccwatchdog.obd.protocol.CanPids
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +24,9 @@ data class SessionDetail(
     val stats: List<PidStats>,
     val chartPid: Int?,
     val chart: List<ChartPoint>,
+    val trip: TripStats? = null,
+    /** Откуда скорость: «шина CAN» / «OBD». */
+    val speedSource: String? = null,
 )
 
 class HistoryViewModel(app: Application) : AndroidViewModel(app) {
@@ -37,7 +43,18 @@ class HistoryViewModel(app: Application) : AndroidViewModel(app) {
             val s = dao.session(id) ?: return@launch
             val stats = dao.stats(id)
             val pid = stats.firstOrNull { it.ok > 0 }?.pid ?: stats.firstOrNull()?.pid
-            _detail.value = SessionDetail(s, stats, pid, pid?.let { chart(id, it) }.orEmpty())
+            // Скорость: шина CAN (0x351, ~10 Гц) точнее, иначе OBD 0D.
+            val okPids = stats.filter { it.ok > 1 }.map { it.pid }.toSet()
+            val (speedPid, source) = when {
+                CanPids.SPEED in okPids -> CanPids.SPEED to "по скорости с шины CAN"
+                0x0D in okPids -> 0x0D to "по скорости OBD"
+                else -> null to null
+            }
+            val speed = speedPid?.let { p -> dao.series(id, p).mapNotNull { smp -> smp.value?.let { smp.timestamp to it } } }.orEmpty()
+            val odo = if (CanPids.ODOMETER in okPids) dao.series(id, CanPids.ODOMETER).mapNotNull { it.value } else emptyList()
+            val end = s.endedAtMillis ?: dao.lastSampleTime(id)
+            val trip = TripMath.stats(speed, odo, end?.let { it - s.startedAtMillis })
+            _detail.value = SessionDetail(s, stats, pid, pid?.let { chart(id, it) }.orEmpty(), trip, source)
         }
     }
 

@@ -63,6 +63,14 @@ fun CodingScreen() {
 
 @Composable
 fun SettingsScreen() {
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        AlertSettingsPanel()
+        OtherSettings()
+    }
+}
+
+@Composable
+private fun OtherSettings() {
     Panel(Modifier.fillMaxWidth()) {
         val rows = listOf(
             "Единицы измерения" to "метрические",

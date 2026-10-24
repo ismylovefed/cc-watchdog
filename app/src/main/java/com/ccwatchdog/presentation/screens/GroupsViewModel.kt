@@ -44,7 +44,7 @@ const val CLUTCH_GROUPS = "95, 96, 97, 115, 116, 117"
 /** Предел одной записи: 10 минут (≈ 1500–2000 строк). */
 private const val MAX_RECORD_MS = 10 * 60_000L
 /** Кнопка на экране DSG: температура масла (11), селектор и передача (22), сцепления. */
-const val GEARBOX_GROUPS = "11, 22, $CLUTCH_GROUPS"
+const val GEARBOX_GROUPS = "11, 22, 26, $CLUTCH_GROUPS"
 private const val KEY_HISTORY = "history"
 
 /** Наборы групп: подписи — по источникам из docs/research (для CDAB/0AM не сверены). */

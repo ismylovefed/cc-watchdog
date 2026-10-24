@@ -38,8 +38,35 @@ object TpPids {
         def(ENGINE, 20, 3, "Откат зажигания, цил. 3", "°", 1),
         def(ENGINE, 20, 4, "Откат зажигания, цил. 4", "°", 1),
         def(ENGINE, 3, 4, "Угол зажигания", "°", 1),
-        def(ENGINE, 3, 2, "Расход воздуха", "г/с", 1, verified = false),
+        def(ENGINE, 3, 2, "Расход воздуха", "г/с", 1),
+        // Расчётные (поля 9–10 в группах не бывает): избыточный = 115.4 − атмосферное (OBD 0133 перед каналом),
+        // недобор = 115.3 − 115.4. Помечены как расчёт.
+        def(ENGINE, 115, BOOST_GAUGE, "Наддув избыточный (расчёт)", "бар", 2),
+        def(ENGINE, 115, BOOST_DEFICIT, "Недобор наддува (расчёт)", "мбар", 0),
+        // Группа 26 DSG: 4 температуры (тип 9F), на холодной машине ≈ +17 °C, после ХХ 55–76 °C. Что из них K1/K2 — не установлено.
+        def(GEARBOX, 26, 1, "Сцепления: температура 26.1", "°C", 0, verified = false),
+        def(GEARBOX, 26, 2, "Сцепления: температура 26.2", "°C", 0, verified = false),
+        def(GEARBOX, 26, 3, "Сцепления: температура 26.3", "°C", 0, verified = false),
+        def(GEARBOX, 26, 4, "Сцепления: температура 26.4", "°C", 0, verified = false),
     )
+
+    /** Номера «полей» расчётных приборов группы 115. */
+    const val BOOST_GAUGE = 9
+    const val BOOST_DEFICIT = 10
+
+    /** Расчётные приборы: из каких полей группы они считаются (атмосферное — снаружи). */
+    fun derived(pid: Int, fields: List<GroupField>, ambientMbar: Double?): Double? {
+        if (group(pid) != 115) return null
+        val spec = fields.getOrNull(2)?.number
+        val act = fields.getOrNull(3)?.number
+        return when (field(pid)) {
+            BOOST_GAUGE -> if (act != null && ambientMbar != null) (act - ambientMbar) / 1000.0 else null
+            BOOST_DEFICIT -> if (act != null && spec != null) spec - act else null
+            else -> null
+        }
+    }
+
+    fun isDerived(pid: Int) = group(pid) == 115 && field(pid) >= BOOST_GAUGE
 
     val defs: List<PidDef> = all.map { it.second }
 
@@ -53,12 +80,18 @@ object TpPids {
 
     /** Для CSV: откуда значение. */
     val FORMULAS: Map<Int, String> = all.associate { (ecu, d) ->
-        d.pid to "TP2.0 блок %02X, группа %d.%d (KWP 21)".format(address(ecu), group(d.pid), field(d.pid))
+        d.pid to when {
+            d.pid == pid(115, BOOST_GAUGE) -> "расчёт: группа 115.4 − атмосферное (OBD 01 33), бар"
+            d.pid == pid(115, BOOST_DEFICIT) -> "расчёт: группа 115.3 − 115.4, мбар"
+            else -> "TP2.0 блок %02X, группа %d.%d (KWP 21)".format(address(ecu), group(d.pid), field(d.pid))
+        }
     }
 
     val RANGES = mapOf(
         pid(11, 1) to -20.0..140.0,
         pid(115, 3) to 0.0..2500.0, pid(115, 4) to 0.0..2500.0, pid(115, 1) to 0.0..7000.0,
         pid(3, 2) to 0.0..200.0,
+        pid(115, BOOST_GAUGE) to -1.0..1.5, pid(115, BOOST_DEFICIT) to 0.0..800.0,
+        pid(26, 1) to 0.0..250.0, pid(26, 2) to 0.0..250.0, pid(26, 3) to 0.0..250.0, pid(26, 4) to 0.0..250.0,
     )
 }
