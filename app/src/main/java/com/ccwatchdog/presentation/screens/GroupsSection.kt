@@ -131,7 +131,7 @@ fun GroupsSection(ready: Boolean, vm: GroupsViewModel = viewModel()) {
 
         ui.results.toSortedMap().values.forEachIndexed { i, r ->
             if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            GroupRow(r)
+            GroupRow(ui.resultsAddress ?: ui.address, r)
         }
     }
 }
@@ -153,18 +153,31 @@ fun ClutchCard(ready: Boolean, vm: GroupsViewModel = viewModel()) {
     val shown = listOf(k1r, k2r, k1g, k2g).any { it != null }
 
     Panel(Modifier.fillMaxWidth()) {
-        Text("Сцепления", style = MaterialTheme.typography.titleLarge)
+        Text("Коробка и сцепления", style = MaterialTheme.typography.titleLarge)
         if (ui.running && ui.address == 0x02) {
             Button(onClick = vm::stop, colors = ButtonDefaults.buttonColors(containerColor = c.error, contentColor = MaterialTheme.colorScheme.onError), modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
                 Text("Остановить · ${ui.progress ?: ""}")
             }
         } else {
             Button(onClick = vm::readClutch, enabled = ready && !ui.running, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
-                Text("Проверить сцепления", style = MaterialTheme.typography.titleMedium)
+                Text("Проверить коробку", style = MaterialTheme.typography.titleMedium)
             }
         }
         if (!ready) Text("Нужна связь с автомобилем (VIECAR).", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         ui.error?.takeIf { ui.resultsAddress == 0x02 }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.error) }
+
+        if (fresh) {
+            val oil = KwpGroups.field(ui.results, 11, 1)?.number
+            val selector = KwpGroups.field(ui.results, 22, 1)?.display?.trim()
+            val gear = KwpGroups.field(ui.results, 22, 2)?.display?.trim()
+            if (oil != null || selector != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    BoxValue("Масло коробки", oil?.let { "%.0f °C".format(it) } ?: "—", Modifier.weight(1f))
+                    BoxValue("Селектор", selector?.ifEmpty { "—" } ?: "—", Modifier.weight(1f))
+                    BoxValue("Передача", gear?.ifEmpty { "—" } ?: "—", Modifier.weight(1f))
+                }
+            }
+        }
 
         if (shown) {
             if (!fresh) history.firstOrNull()?.let { Text("Последняя проверка: ${fmt.format(java.util.Date(it.at))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -196,6 +209,14 @@ fun ClutchCard(ready: Boolean, vm: GroupsViewModel = viewModel()) {
 private fun mm(v: Double?) = v?.let { "%.1f мм".format(it) } ?: "—"
 
 @Composable
+private fun BoxValue(title: String, value: String, modifier: Modifier) {
+    Column(modifier) {
+        Text(title, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontFamily = GaugeFont, style = MaterialTheme.typography.headlineMedium, color = LocalStatusColors.current.live)
+    }
+}
+
+@Composable
 private fun ClutchLine(title: String, k1: String, k2: String, norm: Double?, header: Boolean = false, values: Pair<Double?, Double?> = null to null) {
     val c = LocalStatusColors.current
     @Composable
@@ -219,7 +240,7 @@ private fun ClutchLine(title: String, k1: String, k2: String, norm: Double?, hea
 }
 
 @Composable
-private fun GroupRow(r: GroupRead) {
+private fun GroupRow(address: Int, r: GroupRead) {
     val c = LocalStatusColors.current
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("%03d".format(r.group), fontFamily = GaugeFont, style = MaterialTheme.typography.titleMedium, color = c.live, modifier = Modifier.width(44.dp))
@@ -227,8 +248,13 @@ private fun GroupRow(r: GroupRead) {
             is GroupRead.Ok -> Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 r.fields.forEachIndexed { i, f ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val label = KwpGroups.LABELS[Triple(address, r.group, i + 1)]
                         Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(f.display, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        Text(
+                            (label?.let { "${it.first}: " } ?: "") + f.display + (label?.second?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f),
+                        )
                         Text(f.raw, fontFamily = GaugeFont, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

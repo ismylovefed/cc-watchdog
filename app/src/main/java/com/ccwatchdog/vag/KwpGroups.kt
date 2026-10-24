@@ -49,6 +49,9 @@ data class GroupField(val type: Int, val a: Int, val b: Int, val text: String? =
             // 24.10.2026: 96.4 «5E 15 F7» = 249,9 Нм ровно как в SSP; ход 95.1 = 8,9 мм (SSP 9,0), 97.2 = 25,8 (SSP 27,4).
             0x5E -> n(av * (bv - 128) * 0.1, 1) to "Нм"
             0x66 -> n(av * bv * 0.1, 1) to "мм"
+            // 16 бит (b — старший) со смещением 0x8000, шаг 0,1; единица зависит от поля. Сверено для DSG 11.1 (G510, °C):
+            // холодный замер 24.10.2026 «9F 5E 80» = 9,4 °C при +8 °C за бортом, после часа ХХ «9F 6C 81» = 36,4 °C.
+            0x9F -> n((((b shl 8) or a) - 0x8000) / 10.0, 1) to ""
             else -> null
         }
     }
@@ -72,6 +75,20 @@ sealed interface GroupRead {
 }
 
 object KwpGroups {
+    /** Подписи полей, сверенные на этой машине или по SSP 94 / Ross-Tech: (блок, группа, поле с 1) → (название, единица). */
+    val LABELS: Map<Triple<Int, Int, Int>, Pair<String, String>> = mapOf(
+        Triple(0x02, 11, 1) to ("Температура масла коробки (G510)" to "°C"),
+        Triple(0x02, 22, 1) to ("Селектор" to ""),
+        Triple(0x02, 22, 2) to ("Включённая передача" to ""),
+        Triple(0x02, 95, 1) to ("K1: положение 0" to ""), Triple(0x02, 96, 3) to ("K1: положение 3" to ""),
+        Triple(0x02, 97, 1) to ("K1: открыто" to ""), Triple(0x02, 97, 2) to ("K1: закрыто" to ""),
+        Triple(0x02, 115, 1) to ("K2: положение 0" to ""), Triple(0x02, 116, 3) to ("K2: положение 3" to ""),
+        Triple(0x02, 117, 1) to ("K2: открыто" to ""), Triple(0x02, 117, 2) to ("K2: закрыто" to ""),
+    )
+
+    fun field(reads: Map<Int, GroupRead>, group: Int, index: Int): GroupField? =
+        (reads[group] as? GroupRead.Ok)?.fields?.getOrNull(index - 1)
+
     /** KWP-сообщение (без длины TP2.0) → результат. */
     fun parse(group: Int, msg: IntArray?): GroupRead = when {
         msg == null || msg.isEmpty() -> GroupRead.Failed(group, "нет ответа")

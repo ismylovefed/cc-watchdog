@@ -33,12 +33,14 @@ data class GroupsUi(
 )
 
 const val CLUTCH_GROUPS = "95, 96, 97, 115, 116, 117"
+/** Кнопка на экране DSG: температура масла (11), селектор и передача (22), сцепления. */
+const val GEARBOX_GROUPS = "11, 22, $CLUTCH_GROUPS"
 private const val KEY_HISTORY = "history"
 
 /** Наборы групп: подписи — по источникам из docs/research (для CDAB/0AM не сверены). */
 val PRESETS: Map<Int, List<Pair<String, String>>> = mapOf(
     0x01 to listOf("Основные" to "1, 3, 14, 20, 115", "Все 1–255" to "1-255"),
-    0x02 to listOf("Сцепления" to CLUTCH_GROUPS, "Мехатроник и передача" to "11, 22", "Все 1–255" to "1-255"),
+    0x02 to listOf("Сцепления" to CLUTCH_GROUPS, "Масло и передача" to "11, 22", "Все 1–127" to "1-127"),
 )
 
 /** Одна проверка сцеплений: запас хода и зазор K1/K2, мм (по SSP 94). */
@@ -87,10 +89,10 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
     /** Прошлые проверки сцеплений, новые первыми. */
     val history: StateFlow<List<ClutchRecord>> = _history
 
-    /** Проверка сцеплений: блок 02, группы 95–97 и 115–117. */
+    /** Проверка коробки: блок 02, группы 11, 22, 95–97 и 115–117. */
     fun readClutch() {
         if (_ui.value.running) return
-        _ui.value = _ui.value.copy(address = 0x02, groups = CLUTCH_GROUPS)
+        _ui.value = _ui.value.copy(address = 0x02, groups = GEARBOX_GROUPS)
         read()
     }
 
