@@ -17,7 +17,7 @@ private fun lines(vararg l: String) = AdapterResponse.Lines(l.toList(), l.joinTo
  * Имитация ELM в протоколе B + блок по TP2.0: канал на 0x200, данные с номерами кадров,
  * подтверждения в обе стороны. [answer] — ответ KWP на запрос (без длины TP2.0).
  */
-private class FakeTp20Ecu(
+internal class FakeTp20Ecu(
     private val address: Int,
     private val countDigit: Boolean = true,
     /** Сколько первых попыток открыть канал блок отвечает D7 («временно недоступно»). */
@@ -26,6 +26,8 @@ private class FakeTp20Ecu(
     private var dropOnce: Boolean = false,
     /** Как DSG 0AM: после N-го ответа блок шлёт A3 и молчит, пока не получит A1 (журнал 24.10.2026 17:25). */
     private val channelTestAfter: Int? = null,
+    /** Ответы на OBD-запросы сервиса 01 («010C» и т. п.). */
+    private val obd: (String) -> AdapterResponse? = { null },
     private val answer: (List<Int>) -> List<Int>,
 ) : AdapterProtocol {
     val sent = mutableListOf<String>()
@@ -44,6 +46,7 @@ private class FakeTp20Ecu(
         sent += command
         if (command == "ATDPN") return lines("A6")
         if (command.startsWith("AT")) return lines("OK")
+        if (command.length == 4 && command.startsWith("01")) return obd(command) ?: AdapterResponse.NoData
         var hex = command
         if (hex.length % 2 == 1) {
             if (!countDigit) return AdapterResponse.Error("команда не распознана адаптером", "?")

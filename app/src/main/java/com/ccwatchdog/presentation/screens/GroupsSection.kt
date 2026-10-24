@@ -125,8 +125,42 @@ fun GroupsSection(ready: Boolean, vm: GroupsViewModel = viewModel()) {
                 modifier = Modifier.heightIn(min = 56.dp),
             ) { Text("Отправить…") }
         }
+        if (ui.address == 0x01 && !ui.running) {
+            OutlinedButton(onClick = vm::checkFormulas, enabled = ready, modifier = Modifier.heightIn(min = 56.dp)) { Text("Сверить формулы с OBD (на холостых)") }
+        }
         ui.progress?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.live) }
         ui.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.error) }
+        ui.check?.let { rows ->
+            Text("Сверка с OBD", style = MaterialTheme.typography.titleMedium)
+            rows.forEach { r ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(r.pair.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(
+                        "${r.group?.let { "%.1f".format(it) } ?: "—"} / ${r.obd?.let { "%.1f".format(it) } ?: "—"}",
+                        fontFamily = GaugeFont,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        when (r.ok) { true -> "совпадает"; false -> "расходится"; null -> "нет данных" },
+                        color = when (r.ok) { true -> c.ok; false -> c.error; null -> MaterialTheme.colorScheme.onSurfaceVariant },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+            Text("Слева — группа (наша формула), справа — стандартный OBD.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(
+                onClick = {
+                    vm.checkReport()?.let { (name, text) ->
+                        runCatching { context.startActivity(ReportExporter.shareIntent(context, name, text, "text/plain", "Отправить сверку")) }
+                            .onFailure {
+                                val msg = runCatching { "Сохранено: " + ReportExporter.saveToDownloads(context, name, text) }.getOrElse { e -> "Ошибка: ${e.message}" }
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                    }
+                },
+                modifier = Modifier.heightIn(min = 56.dp),
+            ) { Text("Отправить сверку…") }
+        }
 
         if (ui.resultsAddress == 0x02) {
             val (k1, k2) = KwpGroups.clutchReserve(ui.results)
