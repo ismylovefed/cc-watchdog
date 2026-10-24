@@ -36,6 +36,8 @@ data class GroupsUi(
     val recording: Boolean = false,
     /** Готова запись для отправки: число строк. */
     val recorded: Int? = null,
+    /** Итог сверки формул двигателя с OBD. */
+    val check: List<com.ccwatchdog.vag.CheckRow>? = null,
 )
 
 const val CLUTCH_GROUPS = "95, 96, 97, 115, 116, 117"
@@ -200,6 +202,42 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.value = _ui.value.copy(running = false, recording = false, progress = null, recorded = rows.size, trace = reader?.trace.orEmpty().toList(), readAt = System.currentTimeMillis())
             }
         }
+    }
+
+    /** Сверка формул групп двигателя со стандартными PID OBD (на холостом ходу). */
+    fun checkFormulas() {
+        val u = _ui.value
+        if (u.running || wa.session.state.value.phase != Phase.READY) return
+        val supported = wa.liveData.state.value.discovery.supported("7E8")
+        job = viewModelScope.launch {
+            _ui.value = u.copy(running = true, progress = "сверка: OBD → группы → OBD…", error = null, check = null)
+            try {
+                val res = wa.liveData.exclusive { com.ccwatchdog.vag.FormulaCheck(it, wa.exchangeLog).run(supported) }
+                _ui.value = when {
+                    res == null -> _ui.value.copy(error = "нет связи с адаптером")
+                    res.isFailure -> _ui.value.copy(error = res.exceptionOrNull()?.message)
+                    else -> _ui.value.copy(check = res.getOrNull())
+                }
+            } finally {
+                _ui.value = _ui.value.copy(running = false, progress = null)
+            }
+        }
+    }
+
+    fun checkReport(): Pair<String, String>? {
+        val rows = _ui.value.check ?: return null
+        val text = buildString {
+            appendLine("CC Watchdog ${BuildConfig.VERSION_NAME} — сверка формул групп двигателя с OBD-II (ХХ)")
+            rows.forEach { r ->
+                appendLine("%s: группа %d.%d = %s [%s] · OBD PID %02X = %s → %s".format(
+                    r.pair.name, r.pair.group, r.pair.field, r.group?.let { "%.2f".format(it) } ?: "—", r.raw ?: "", r.pair.pid,
+                    r.obd?.let { "%.2f".format(it) } ?: "—",
+                    when (r.ok) { true -> "совпадает"; false -> "РАСХОДИТСЯ"; null -> "нет данных" },
+                ))
+            }
+        }
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        return "ccwatchdog-check-$stamp.txt" to text
     }
 
     /** Тексты из групп → данные об автомобиле: VIN (двигатель, гр. 81), тип коробки (DSG, гр. 41). */
