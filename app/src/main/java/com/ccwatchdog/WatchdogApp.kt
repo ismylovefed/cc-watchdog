@@ -105,4 +105,6 @@ class WatchdogApp : Application() {
     }
 
     val dashboards by lazy { DashboardStore(getSharedPreferences("dashboards", Context.MODE_PRIVATE)) }
+
+    val vehicle by lazy { com.ccwatchdog.data.VehicleStore(getSharedPreferences("vehicle", Context.MODE_PRIVATE)) }
 }

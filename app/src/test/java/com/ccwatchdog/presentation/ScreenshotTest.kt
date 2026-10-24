@@ -156,6 +156,14 @@ class ScreenshotTest {
     fun teyesHome() = shoot("teyes_home", WindowWidthSizeClass.Expanded, Destination.Home)
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesHomeIdentified() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<com.ccwatchdog.WatchdogApp>()
+        app.vehicle.setVin("WVWZZZ3CZDE567893", "блок 01, группа 81")
+        app.vehicle.setGearbox("DSG DQ200 (0AM), 7 ступеней, сухие сцепления")
+        shoot("teyes_home_identified", WindowWidthSizeClass.Expanded, Destination.Home)
+    }
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesGauges() = shoot("teyes_gauges", WindowWidthSizeClass.Expanded, Destination.Gauges)
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
