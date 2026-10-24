@@ -11,6 +11,8 @@ import com.ccwatchdog.obd.Phase
 import com.ccwatchdog.vag.GroupRead
 import com.ccwatchdog.vag.KwpGroups
 import com.ccwatchdog.vag.Tp20GroupReader
+import com.ccwatchdog.data.VehicleStore
+import com.ccwatchdog.vehicle.VinDecoder
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -129,6 +131,7 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
                         list.forEachIndexed { i, g ->
                             _ui.value = _ui.value.copy(progress = "группа $g (${i + 1} из ${list.size})")
                             val read = s.read(g)
+                            learnVehicle(u.address, read)
                             _ui.value = _ui.value.copy(results = _ui.value.results + (g to read))
                         }
                     }
@@ -174,6 +177,7 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
                         while (System.currentTimeMillis() - start < MAX_RECORD_MS) {
                             for (g in list) {
                                 val read = s.read(g)
+                                learnVehicle(u.address, read)
                                 val t = System.currentTimeMillis() - start
                                 rows += csvRow(t, read)
                                 _ui.value = _ui.value.copy(
@@ -195,6 +199,15 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _ui.value = _ui.value.copy(running = false, recording = false, progress = null, recorded = rows.size, trace = reader?.trace.orEmpty().toList(), readAt = System.currentTimeMillis())
             }
+        }
+    }
+
+    /** Тексты из групп → данные об автомобиле: VIN (двигатель, гр. 81), тип коробки (DSG, гр. 41). */
+    private fun learnVehicle(address: Int, r: GroupRead) {
+        val texts = (r as? GroupRead.Ok)?.fields?.mapNotNull { it.text } ?: return
+        for (t in texts) {
+            VinDecoder.find(t)?.let { wa.vehicle.setVin(it, "блок %02X, группа %d".format(address, r.group)) }
+            if (address == 0x02) VehicleStore.gearboxFromText(t)?.let(wa.vehicle::setGearbox)
         }
     }
 

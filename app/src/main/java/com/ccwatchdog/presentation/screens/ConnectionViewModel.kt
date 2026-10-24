@@ -41,6 +41,17 @@ class ConnectionViewModel(app: Application) : AndroidViewModel(app) {
     private val bonded = MutableStateFlow<List<AdapterDevice>>(emptyList())
     private val bleHits = MutableStateFlow<Map<String, DeviceItem>>(emptyMap())
     private val remembered = MutableStateFlow(loadRemembered())
+    /** Последний адаптер, к которому подключались, — для кнопки «Подключиться» на главном экране. */
+    val rememberedDevice: StateFlow<AdapterDevice?> = remembered
+
+    /** Подключение к запомненному адаптеру одним нажатием. false — адаптер ещё не выбирали. */
+    fun connectRemembered(): Boolean {
+        val d = remembered.value ?: return false
+        stopScan()
+        _selected.value = d.address
+        wa.session.connect(d)
+        return true
+    }
 
     private val _selected = MutableStateFlow(remembered.value?.address)
     val selected: StateFlow<String?> = _selected
