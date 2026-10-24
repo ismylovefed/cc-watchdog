@@ -11,6 +11,8 @@ data class VehicleInfo(
     val vinSource: String? = null,
     /** Коробка — по тексту блока 02 (например, «0AM» в группе 41). */
     val gearbox: String? = null,
+    /** Блоки по OBD 09 0A / 09 04: «двигатель: ECM-EngineControl · 8P0907115B» и т. п. */
+    val ecus: List<String> = emptyList(),
     val updatedAt: Long? = null,
 ) {
     val decoded: VinDecoder.Info? get() = vin?.let(VinDecoder::decode)
@@ -30,11 +32,21 @@ class VehicleStore(private val prefs: SharedPreferences, private val clock: () -
         save(_info.value.copy(gearbox = text, updatedAt = clock()))
     }
 
+    /** Результат OBD 09 при подключении. */
+    fun apply(id: com.ccwatchdog.vehicle.ObdVehicleId) {
+        id.vin?.let { setVin(it, "OBD 09 02") }
+        val ecus = (id.ecuNames.keys + id.calibrations.keys).distinct().sorted().map { ecu ->
+            com.ccwatchdog.vehicle.VehicleIdReader.ecuTitle(ecu) + ": " + listOfNotNull(id.ecuNames[ecu], id.calibrations[ecu]).joinToString(" · ")
+        }
+        if (ecus.isNotEmpty() && ecus != _info.value.ecus) save(_info.value.copy(ecus = ecus, updatedAt = clock()))
+    }
+
     private fun save(v: VehicleInfo) {
         _info.value = v
         prefs.edit()
             .putString("vin", v.vin).putString("vin_source", v.vinSource)
-            .putString("gearbox", v.gearbox).putLong("updated", v.updatedAt ?: 0L)
+            .putString("gearbox", v.gearbox).putString("ecus", v.ecus.joinToString("\n"))
+            .putLong("updated", v.updatedAt ?: 0L)
             .apply()
     }
 
@@ -42,6 +54,7 @@ class VehicleStore(private val prefs: SharedPreferences, private val clock: () -
         vin = prefs.getString("vin", null),
         vinSource = prefs.getString("vin_source", null),
         gearbox = prefs.getString("gearbox", null),
+        ecus = prefs.getString("ecus", null)?.split("\n")?.filter { it.isNotBlank() }.orEmpty(),
         updatedAt = prefs.getLong("updated", 0L).takeIf { it > 0 },
     )
 

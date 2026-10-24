@@ -21,6 +21,18 @@ class VinDecoderTest {
         assertNull(VinDecoder.decode("WVWZZZ3CZDE00000O")) // O в VIN не бывает
     }
 
+    /** Ответ ELM на 09 02 (ATH1, CAN 11 бит): первый кадр + 2 продолжения. */
+    @Test fun vinFromObdService09() {
+        val lines = listOf(
+            "7E8 10 14 49 02 01 57 56 57",
+            "7E8 21 5A 5A 5A 33 43 5A 44",
+            "7E8 22 45 30 30 30 30 30 31",
+        )
+        val payload = com.ccwatchdog.obd.protocol.IsoTp.assemble(lines).getValue("7E8").first()
+        assertEquals("WVWZZZ3CZDE000001", VehicleIdReader.parseVin(payload))
+        assertEquals("ECM-EngineControl", VehicleIdReader.parseText(intArrayOf(0x49, 0x0A, 0x01) + "ECM-EngineControl".map { it.code }.toIntArray() + intArrayOf(0, 0, 0)))
+    }
+
     @Test fun gearboxFromDsgText() {
         assertEquals("DSG DQ200 (0AM), 7 ступеней, сухие сцепления", VehicleStore.gearboxFromText("v069Q6630AM__getriebe_DSG_cDQ6"))
     }
