@@ -33,6 +33,8 @@ class GroupLiveSource(
                 if (groups.isEmpty()) return@collectLatest
                 while (coroutineContext.isActive) {
                     val res = engine.exclusive { proto ->
+                        // Атмосферное давление для избыточного наддува — один раз перед каналом (OBD 0133, только чтение).
+                        if (t.keys.any { it.pid == TpPids.pid(115, TpPids.BOOST_GAUGE) }) ambient = readAmbient(proto)
                         Tp20GroupReader(proto, log).session(TpPids.address(ecu)) { s ->
                             while (coroutineContext.isActive) {
                                 for (g in groups) publish(ecu, t.keys, s.read(g))
@@ -46,10 +48,23 @@ class GroupLiveSource(
         }
     }
 
+    /** Атмосферное давление, мбар (OBD 0133 в кПа). */
+    private var ambient: Double? = null
+
+    private suspend fun readAmbient(proto: com.ccwatchdog.obd.elm.AdapterProtocol): Double? {
+        val r = proto.send("0133", 2000, 0) as? com.ccwatchdog.obd.elm.AdapterResponse.Lines ?: return ambient
+        val f = com.ccwatchdog.obd.protocol.Mode01Parser.parse(r.lines, 0x33).firstOrNull() ?: return ambient
+        return f.data.firstOrNull()?.let { it * 10.0 } ?: ambient
+    }
+
     private fun publish(ecu: String, keys: Set<ReadKey>, r: GroupRead) {
         val ok = r as? GroupRead.Ok ?: return
         val now = clock()
         keys.filter { TpPids.group(it.pid) == r.group }.forEach { k ->
+            if (TpPids.isDerived(k.pid)) {
+                TpPids.derived(k.pid, ok.fields, ambient)?.let { engine.external(ReadKey(ecu, k.pid), it, now, "расчёт") }
+                return@forEach
+            }
             val f = ok.fields.getOrNull(TpPids.field(k.pid) - 1) ?: return@forEach
             TpPids.value(k.pid, f)?.let { engine.external(ReadKey(ecu, k.pid), it, now, f.raw) }
         }

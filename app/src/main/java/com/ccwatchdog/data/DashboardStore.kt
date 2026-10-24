@@ -82,12 +82,28 @@ class DashboardStore(private val prefs: SharedPreferences) {
 
     /** Экраны из групп TP2.0 («как VAG-COM») — один раз (удалённый не возвращается). */
     fun ensureTpPages() {
-        if (prefs.getBoolean(KEY_TP_PAGES, false)) return
+        // v2: расчётный наддув и температуры группы 26 — дописываются в уже созданные экраны один раз.
+        if (prefs.getBoolean(KEY_TP_PAGES, false)) {
+            if (!prefs.getBoolean(KEY_TP_PAGES_V2, false)) {
+                prefs.edit().putBoolean(KEY_TP_PAGES_V2, true).apply()
+                var pages = _pages.value
+                pages = pages.map { p ->
+                    when (p.ecu) {
+                        TpPids.ENGINE -> p.copy(gauges = p.gauges + TP_V2_ENGINE.filter { g -> p.gauges.none { it.pid == g.pid } })
+                        TpPids.GEARBOX -> p.copy(gauges = p.gauges + TP_V2_GEARBOX.filter { g -> p.gauges.none { it.pid == g.pid } })
+                        else -> p
+                    }
+                }
+                save(pages)
+            }
+            return
+        }
+        prefs.edit().putBoolean(KEY_TP_PAGES_V2, true).apply()
         prefs.edit().putBoolean(KEY_TP_PAGES, true).apply()
         fun g(ecu: String, group: Int, field: Int, st: GaugeStyle) = GaugeConf(ecu, TpPids.pid(group, field), st)
         val gearbox = DashPage(
             UUID.randomUUID().toString(), "Коробка", TpPids.GEARBOX,
-            listOf(g(TpPids.GEARBOX, 22, 2, GaugeStyle.NUMBER), g(TpPids.GEARBOX, 22, 1, GaugeStyle.NUMBER), g(TpPids.GEARBOX, 11, 1, GaugeStyle.BAR)),
+            listOf(g(TpPids.GEARBOX, 22, 2, GaugeStyle.NUMBER), g(TpPids.GEARBOX, 22, 1, GaugeStyle.NUMBER), g(TpPids.GEARBOX, 11, 1, GaugeStyle.BAR)) + TP_V2_GEARBOX,
         )
         val boost = DashPage(
             UUID.randomUUID().toString(), "Наддув и откаты", TpPids.ENGINE,
@@ -95,7 +111,7 @@ class DashboardStore(private val prefs: SharedPreferences) {
                 g(TpPids.ENGINE, 115, 4, GaugeStyle.DIAL), g(TpPids.ENGINE, 115, 3, GaugeStyle.NUMBER), g(TpPids.ENGINE, 115, 1, GaugeStyle.NUMBER),
                 g(TpPids.ENGINE, 20, 1, GaugeStyle.NUMBER), g(TpPids.ENGINE, 20, 2, GaugeStyle.NUMBER),
                 g(TpPids.ENGINE, 20, 3, GaugeStyle.NUMBER), g(TpPids.ENGINE, 20, 4, GaugeStyle.NUMBER),
-            ),
+            ) + TP_V2_ENGINE,
         )
         save(_pages.value + gearbox + boost)
     }
@@ -113,6 +129,13 @@ class DashboardStore(private val prefs: SharedPreferences) {
         private const val KEY_CAN_PAGE = "can_page_added"
         private const val KEY_CAN_PAGE_V2 = "can_page_v2"
         private const val KEY_TP_PAGES = "tp_pages"
+        private const val KEY_TP_PAGES_V2 = "tp_pages_v2"
+
+        private val TP_V2_ENGINE = listOf(
+            GaugeConf(TpPids.ENGINE, TpPids.pid(115, TpPids.BOOST_GAUGE), GaugeStyle.BAR),
+            GaugeConf(TpPids.ENGINE, TpPids.pid(115, TpPids.BOOST_DEFICIT), GaugeStyle.NUMBER),
+        )
+        private val TP_V2_GEARBOX = (1..4).map { GaugeConf(TpPids.GEARBOX, TpPids.pid(26, it), GaugeStyle.NUMBER) }
 
         private val CAN_DEFAULT = listOf(
             CanPids.RPM to GaugeStyle.DIAL, CanPids.SPEED to GaugeStyle.DIAL,

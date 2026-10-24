@@ -273,6 +273,7 @@ object GaugeIcons {
     private fun forGroup(group: Int, field: Int): ImageVector = when (group) {
         22 -> Selector
         11 -> Oil
+        26 -> Selector
         20 -> Spark
         115 -> if (field == 1) Rpm else Boost
         3 -> if (field == 2) Airflow else Spark

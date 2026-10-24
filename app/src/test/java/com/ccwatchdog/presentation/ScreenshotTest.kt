@@ -192,6 +192,17 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
     fun tabletDsg() = shoot("tablet_dsg", WindowWidthSizeClass.Expanded, Destination.Dsg)
 
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesSettings() = shoot("teyes_settings", WindowWidthSizeClass.Expanded, Destination.Settings)
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesTrips() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<com.ccwatchdog.WatchdogApp>()
+        app.refuels.add(com.ccwatchdog.data.Refuel(1_700_000_000_000, 40.0, 60.0, 187_000.0, true))
+        app.refuels.add(com.ccwatchdog.data.Refuel(1_700_900_000_000, 45.0, 62.5, 187_600.0, true))
+        shoot("teyes_trips", WindowWidthSizeClass.Expanded, Destination.Trips)
+    }
+
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun phoneHome() = shoot("phone_home", WindowWidthSizeClass.Compact, Destination.Home)
 

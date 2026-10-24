@@ -227,6 +227,14 @@ fun ClutchCard(ready: Boolean, vm: GroupsViewModel = viewModel()) {
                     BoxValue("Передача", gear?.ifEmpty { "—" } ?: "—", Modifier.weight(1f))
                 }
             }
+            val temps = (1..4).mapNotNull { KwpGroups.field(ui.results, 26, it)?.number }
+            if (temps.isNotEmpty()) {
+                Text(
+                    "Температуры в группе 26 (сцепления, расчёт блока): " + temps.joinToString(" / ") { "%.0f".format(it) } + " °C",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
         if (shown) {
