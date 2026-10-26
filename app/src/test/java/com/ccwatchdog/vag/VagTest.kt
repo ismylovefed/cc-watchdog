@@ -56,15 +56,18 @@ private class FakeCar : AdapterProtocol {
         else -> AdapterResponse.NoData
     }
 
-    private fun tp20(cmd: String): AdapterResponse = when {
-        header == "7DF" && cmd == "020100" -> lines("7E8 06 41 00 BE 1F A8 13 55")
-        header == "200" && cmd == "17C00010000301" -> lines("217 00 D0 00 03 40 07 01")
-        header == "200" -> AdapterResponse.NoData
-        header == "740" && cmd == "A00F8AFF32FF" -> lines("300 A1 0F 8A FF 4A FF")
-        // Подтверждение B1, затем два кадра данных: «5A 9B» + «1K0920» … последний ждёт подтверждения.
-        header == "740" && cmd == "1000021A9B" -> lines("300 B1", "300 20 00 08 5A 9B 31 4B 30", "300 11 39 32 30 20 20")
-        header == "740" -> lines("300 A8")
-        else -> AdapterResponse.NoData
+    /** Рабочий способ TP2.0 (протокол B): в конце запроса — цифра числа ожидаемых кадров, она отбрасывается. */
+    private fun tp20(raw: String): AdapterResponse {
+        val cmd = if (raw.length % 2 == 1) raw.dropLast(1) else raw
+        return when {
+            header == "200" && cmd == "17C00010000301" -> lines("217 00 D0 00 03 40 07 01")
+            header == "200" -> AdapterResponse.NoData
+            header == "740" && cmd == "A00F8AFF32FF" -> lines("300 A1 0F 8A FF 4A FF")
+            // Подтверждение B1, затем два кадра данных: «5A 9B» + «1K0920» … последний ждёт подтверждения.
+            header == "740" && cmd == "1000021A9B" -> lines("300 B1", "300 20 00 08 5A 9B 31 4B 30", "300 11 39 32 30 20 20")
+            header == "740" && cmd == "A8" -> lines("300 A8")
+            else -> AdapterResponse.NoData
+        }
     }
 }
 
@@ -115,8 +118,6 @@ class VagTest {
         assertEquals("TP2.0", cluster.protocol)
         assertEquals("1K0920", cluster.identification)
 
-        assertEquals(true, rep.rawCan?.first)
-
         val climate = byAddr.getValue(0x08)
         assertNull(climate.protocol)
         assertEquals(SupportStatus.UNVERIFIED, climate.status)
@@ -126,15 +127,15 @@ class VagTest {
         val car = FakeCar()
         ModuleScanner(car, ExchangeLog(clock = { 0L }), clock = { 0L }).scan(VagModules.ALL, readDtc = true, tp20 = true)
         val nonAt = car.sent.filterNot { it.startsWith("AT") }
-        // UDS: только 22 и 19 02; TP2.0: открытие канала, параметры, KWP 1A 9B, подтверждения, A3/A8.
-        assertTrue(nonAt.all { c ->
-            c.startsWith("22F1") || c.startsWith("1902") || c.endsWith("C00010000301") || c == "020100" ||
-                c == "A00F8AFF32FF" || c == "1000021A9B" || c.matches(Regex("B[0-9A-F]")) || c == "A3" || c == "A8"
+        // UDS: только 22 и 19 02; TP2.0: открытие канала, параметры, KWP 1A 9B, подтверждения, A3/A8 (с цифрой числа ответов).
+        assertTrue(nonAt.toString(), nonAt.all { c ->
+            c.startsWith("22F1") || c.startsWith("1902") || c.matches(Regex("[0-9A-F]{2}C00010000301[0-9A-F]?")) ||
+                c.matches(Regex("A00F8AFF32FF[0-9A-F]?")) || c.matches(Regex("1000021A9B[0-9A-F]?")) ||
+                c.matches(Regex("B[0-9A-F][0-9A-F]?")) || c.matches(Regex("A3[0-9A-F]?")) || c == "A8"
         })
-        assertFalse(nonAt.any { it.startsWith("10") && it != "1000021A9B" }) // никаких смен сессии UDS (10 xx)
+        assertFalse(nonAt.any { it.startsWith("10") && !it.startsWith("1000021A9B") }) // никаких смен сессии UDS (10 xx)
         assertFalse(nonAt.any { it.startsWith("27") || it.startsWith("2E") || it.startsWith("14") || it.startsWith("31") })
-        assertEquals("ATAR", car.sent.last())
-        assertTrue(car.sent.contains("ATCM000")) // фильтр «принимать всё» восстановлен
+        assertTrue(car.sent.contains("ATAR")) // фильтр приёма снят
         assertFalse(car.raw)
     }
 }

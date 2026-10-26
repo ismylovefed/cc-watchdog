@@ -34,7 +34,8 @@ class DtcAndCodingTest {
     @Test fun onlyReadDtcIsAllowedNotClear() {
         assertTrue(Tp20GroupReader.allowed(Tp20GroupReader.READ_DTC))
         assertFalse(Tp20GroupReader.allowed(listOf(0x14, 0xFF, 0x00))) // стирание
-        assertFalse(Tp20GroupReader.allowed(listOf(0x18, 0x00, 0xFF, 0x00)))
+        assertTrue(Tp20GroupReader.allowed(listOf(0x18, 0x00, 0xFF, 0x00))) // разрешён 26.10.2026
+        assertFalse(Tp20GroupReader.allowed(listOf(0x18, 0xFF, 0xFF, 0x00)))
     }
 
     @Test fun readsDtcsThroughTp20() = runTest {
@@ -42,6 +43,39 @@ class DtcAndCodingTest {
         val r = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { it.readDtcs() }.getOrThrow() as KwpDtcRead.Ok
         assertEquals(1, r.codes.size)
         assertEquals(listOf(Tp20GroupReader.READ_DTC), ecu.kwp)
+    }
+
+    /** 26.10.2026: двигатель на 18 02 FF 00 → 7F 18 12; пробуем следующие варианты. */
+    @Test fun dtcFallsBackToOtherRequestVariants() = runTest {
+        val ecu = FakeTp20Ecu(0x01) { req ->
+            when (req) {
+                listOf(0x18, 0x02, 0xFF, 0x00) -> listOf(0x7F, 0x18, 0x12)
+                listOf(0x18, 0x00, 0xFF, 0x00) -> listOf(0x7F, 0x18, 0x12)
+                listOf(0x13) -> listOf(0x53, 1, 0x41, 0x2C)
+                else -> listOf(0x7F, req[0], 0x11)
+            }
+        }
+        val r = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x01) { it.readDtcs() }.getOrThrow() as KwpDtcRead.Ok
+        assertEquals("P0300", r.codes.single().pCode)
+        assertEquals(listOf(listOf(0x18, 0x02, 0xFF, 0x00), listOf(0x18, 0x00, 0xFF, 0x00), listOf(0x13)), ecu.kwp)
+    }
+
+    @Test fun allVariantsRefusedTriesStandardSessionOnce() = runTest {
+        val ecu = FakeTp20Ecu(0x02) { req -> if (req == listOf(0x10, 0x89)) listOf(0x50, 0x89) else listOf(0x7F, req[0], 0x11) }
+        val r = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { it.readDtcs() }.getOrThrow()
+        assertEquals(KwpDtcRead.Negative(0x11), r)
+        assertEquals(1, ecu.kwp.count { it == listOf(0x10, 0x89) })
+        assertEquals(9, ecu.kwp.size) // 4 варианта + сессия + 4 варианта
+    }
+
+    @Test fun enginePagesSplitByGroup() {
+        val e = com.ccwatchdog.obd.protocol.TpPids
+        val g = { grp: Int, f: Int -> com.ccwatchdog.data.GaugeConf(e.ENGINE, e.pid(grp, f), com.ccwatchdog.data.GaugeStyle.NUMBER) }
+        val page = com.ccwatchdog.data.DashPage("p", "Наддув и откаты", e.ENGINE, listOf(g(115, 4), g(20, 1), g(3, 2), g(115, 1)))
+        val out = com.ccwatchdog.data.DashboardStore.TpPageSplit.splitTpPages(listOf(page))
+        assertEquals(listOf("Наддув", "Откаты", "Воздух и угол"), out.map { it.title })
+        assertEquals("p", out[0].id) // исходный экран сохранён
+        assertEquals(listOf(g(115, 4), g(115, 1)), out[0].gauges)
     }
 
     private fun speed(v: Double, at: Long) = mapOf(ReadKey(CanPids.CAN_ECU, CanPids.SPEED) to Reading(CanPids.SPEED, v, at, ReadingStatus.OK, at, null, CanPids.CAN_ECU))

@@ -325,8 +325,12 @@ class Tp20GroupReaderTest {
         listOf(listOf(0x2E, 0x01), listOf(0x3B, 0x01), listOf(0x31, 0x01), listOf(0x10, 0x85), listOf(0x14, 0xFF, 0x00), listOf(0x21, 0), listOf(0x21))
             .forEach { assertFalse("$it", Tp20GroupReader.allowed(it)) }
         assertEquals(setOf(0x01, 0x02), Tp20GroupReader.ALLOWED_MODULES)
-        val failed = runCatching { kotlinx.coroutines.runBlocking { Tp20GroupReader(FakeTp20Ecu(0x03) { emptyList() }, log).session(0x03) { } } }
-        assertTrue(failed.exceptionOrNull() is IllegalArgumentException)
+        // Блок не из согласованного списка — канал не открывается вовсе.
+        val unknown = runCatching { kotlinx.coroutines.runBlocking { Tp20GroupReader(FakeTp20Ecu(0x55) { emptyList() }, log).session(0x55) { } } }
+        assertTrue(unknown.exceptionOrNull() is IllegalArgumentException)
+        // ABS (03): канал для опознания можно, группы — нельзя.
+        val abs = runCatching { kotlinx.coroutines.runBlocking { Tp20GroupReader(FakeTp20Ecu(0x03) { emptyList() }, log).session(0x03) { it.read(1) } } }
+        assertTrue(abs.exceptionOrNull() is IllegalStateException)
     }
 
     @Test fun dataFrameAndGroupList() {

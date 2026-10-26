@@ -18,12 +18,18 @@ sealed interface KwpDtcRead {
 }
 
 object KwpDtcs {
-    /** `58 <число> (hi lo статус)×число`; `7F 18 xx` — отказ. */
+    /**
+     * `58|57 <число> (hi lo статус)×число` (ответы на 18 и 17); `53 <число> (hi lo)×число` (ответ на 13, без статуса);
+     * `7F xx код` — отказ.
+     */
     fun parse(msg: IntArray?): KwpDtcRead = when {
         msg == null || msg.isEmpty() -> KwpDtcRead.Failed("нет ответа")
         msg[0] == 0x7F && msg.size >= 3 -> KwpDtcRead.Negative(msg[2])
-        msg[0] == 0x58 && msg.size >= 2 -> KwpDtcRead.Ok(
+        (msg[0] == 0x58 || msg[0] == 0x57) && msg.size >= 2 -> KwpDtcRead.Ok(
             msg.drop(2).chunked(3).filter { it.size == 3 && !(it[0] == 0 && it[1] == 0) }.map { KwpDtc((it[0] shl 8) or it[1], it[2]) },
+        )
+        msg[0] == 0x53 && msg.size >= 2 -> KwpDtcRead.Ok(
+            msg.drop(2).chunked(2).filter { it.size == 2 && !(it[0] == 0 && it[1] == 0) }.map { KwpDtc((it[0] shl 8) or it[1], 0) },
         )
         else -> KwpDtcRead.Failed("неожиданный ответ: " + msg.joinToString(" ") { "%02X".format(it) })
     }

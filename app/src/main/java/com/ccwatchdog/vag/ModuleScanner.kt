@@ -40,41 +40,32 @@ class ModuleScanner(
 ) {
     suspend fun scan(modules: List<VagModule>, readDtc: Boolean, tp20: Boolean, onProgress: (VagModule, String) -> Unit = { _, _ -> }): ScanReport {
         val out = mutableListOf<ModuleScan>()
-        var raw: Pair<Boolean, String>? = null
-        if (tp20) {
-            onProgress(modules.first(), "самопроверка сырого режима")
-            raw = Tp20Client(proto, log).rawSelfTest()
-            log.info("самопроверка сырого режима: ${raw.second}")
-        }
         for (m in modules) {
             onProgress(m, "UDS")
             log.info("сканирование ${m.label}: UDS %03X→%03X".format(m.udsRequest, m.udsResponse))
             val r = scanUds(m, readDtc)
-            if (r == null) return ScanReport(out, disconnected = true, rawCan = raw)
+            if (r == null) return ScanReport(out, disconnected = true)
             if (r.protocol == null && tp20) {
                 onProgress(m, "TP2.0")
                 log.info("сканирование ${m.label}: TP2.0")
-                when (val t = Tp20Client(proto, log).identify(m)) {
-                    Tp20Result.Disconnected -> return ScanReport(out + r, disconnected = true, rawCan = raw)
-                    is Tp20Result.Opened -> out += r.copy(
+                // Рабочий способ (протокол B, переменная длина кадра — сверено на машине 24.10.2026), опознание 1A 9B.
+                val reader = Tp20GroupReader(proto, log, clock)
+                val res = reader.session(m.address) { it.identify() }
+                out += when {
+                    res.exceptionOrNull() is Tp20GroupReader.Disconnected -> return ScanReport(out + r, disconnected = true)
+                    res.isSuccess -> r.copy(
                         protocol = "TP2.0",
                         status = SupportStatus.SUPPORTED,
-                        identification = t.identification,
-                        notes = r.notes + listOfNotNull("TP2.0: канал tx=%03X rx=%03X".format(t.txId, t.rxId), t.note),
+                        identification = res.getOrNull(),
+                        notes = r.notes + listOfNotNull(if (res.getOrNull() == null) "TP2.0: канал открыт, опознание не получено" else null),
                     )
-                    is Tp20Result.Failed -> out += r.copy(notes = r.notes + "TP2.0 (${t.stage}): ${t.reason}")
+                    else -> r.copy(notes = r.notes + "TP2.0: ${res.exceptionOrNull()?.message}")
                 }
             } else {
                 out += r
             }
         }
-        var monitor: String? = null
-        if (tp20 && out.none { it.protocol == "TP2.0" }) {
-            onProgress(modules.first(), "прослушивание шины (TP2.0)")
-            monitor = Tp20Client(proto, log).monitorProbe(0x01)
-            log.info("прослушивание шины: $monitor")
-        }
-        return ScanReport(out, disconnected = false, rawCan = raw, monitor = monitor)
+        return ScanReport(out, disconnected = false)
     }
 
     /** null — связь потеряна. */

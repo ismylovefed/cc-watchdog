@@ -37,7 +37,9 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
      * Ошибка открытия — [Result.failure] с понятным текстом.
      */
     suspend fun <T> session(address: Int, block: suspend (Tp20GroupReader) -> T): Result<T> {
-        require(address in ALLOWED_MODULES) { "блок %02X не разрешён".format(address) }
+        // Канал — к любому блоку согласованного списка (опознание 1A 9B при сканировании, 22.10.2026);
+        // группы и ошибки — только 01/02 (проверка в read/readDtcs).
+        require(address in VagModules.ALL.map { it.address }) { "блок %02X не разрешён".format(address) }
         // Номер протокола без «A» (автопоиск): иначе первый OBD-запрос после возврата уходит в SEARCHING… на 1,5 с.
         val saved = (proto.send("ATDPN", 2000, 1) as? AdapterResponse.Lines)?.lines?.firstOrNull()?.trim()?.removePrefix("A")?.takeIf { it.matches(Regex("[0-9A-C]")) } ?: "6"
         this.address = address
@@ -125,12 +127,18 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
             val unitUs = intArrayOf(100, 1_000, 10_000, 100_000)[t1 shr 6]
             ecuT1Ms = (t1 and 0x3F) * unitUs / 1000
         }
-        if (fast) trace += "блок ждёт подтверждение $ecuT1Ms мс — точный счёт кадров"
+        if (fast) {
+            trace += "блок ждёт подтверждение $ecuT1Ms мс — точный счёт кадров"
+            // Короче ожидание адаптера: ответы с точным числом кадров возвращаются сразу, а «пустое» ожидание после
+            // нашего подтверждения (ответа на него нет) — 64 мс вместо 100 (запись 26.10.2026: ~1 обновление/с на 3 группы).
+            cmd("ATST10")
+        }
         return null
     }
 
     /** Чтение одной группы; при отказе — один раз стандартная сессия 10 89 и повтор. */
     suspend fun read(group: Int): GroupRead {
+        check(address in ALLOWED_MODULES) { "группы блока %02X не разрешены".format(address) }
         val r = readOnce(group)
         if (!broken) return r
         // Примерно каждый 17-й ответ теряется (дампы 24.10.2026) — канал заново и та же группа ещё раз.
@@ -156,20 +164,50 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         return r
     }
 
-    /** Ошибки блока (KWP 18). При отказе — один раз стандартная сессия 10 89 и повтор, как для групп. */
+    /**
+     * Ошибки блока. Варианты запроса — по очереди, пока блок не ответит положительно (24.10.2026: двигатель на
+     * 18 02 FF 00 ответил 7F 18 12 «неверный формат», DSG — 7F 18 11 «сервис не поддерживается»; другие варианты
+     * разрешены владельцем 26.10.2026). Перед вторым кругом — стандартная сессия 10 89. Только чтение.
+     */
     suspend fun readDtcs(): KwpDtcRead {
+        check(address in ALLOWED_MODULES) { "ошибки блока %02X не разрешены".format(address) }
         keepAlive()
-        var msg = request(READ_DTC)
-        if (msg != null && msg.size >= 3 && msg[0] == 0x7F && !sessionTried) {
-            sessionTried = true
-            val s = request(listOf(0x10, 0x89))
-            if (s != null && s.firstOrNull() == 0x50) msg = request(READ_DTC)
+        val tried = mutableListOf<String>()
+        var last: KwpDtcRead = KwpDtcRead.Failed("нет ответа")
+        for (round in 0..1) {
+            if (round == 1) {
+                if (sessionTried) break
+                sessionTried = true
+                val s = request(listOf(0x10, 0x89))
+                if (s == null || s.firstOrNull() != 0x50) break
+            }
+            for (req in DTC_REQUESTS) {
+                val msg = request(req)
+                last = when {
+                    broken -> return KwpDtcRead.Failed("ответ пришёл не целиком")
+                    lostFrame -> KwpDtcRead.Failed("кадр потерян (помехи связи)")
+                    else -> KwpDtcs.parse(msg)
+                }
+                tried += req.joinToString(" ") { "%02X".format(it) } + " → " + when (val l = last) {
+                    is KwpDtcRead.Ok -> "кодов ${l.codes.size}"
+                    is KwpDtcRead.Negative -> "отказ %02X".format(l.code)
+                    is KwpDtcRead.Failed -> l.reason
+                }
+                if (last is KwpDtcRead.Ok) {
+                    trace += "ошибки: " + tried.joinToString("; ")
+                    return last
+                }
+            }
         }
-        return when {
-            broken -> KwpDtcRead.Failed("ответ пришёл не целиком")
-            lostFrame -> KwpDtcRead.Failed("кадр потерян (помехи связи)")
-            else -> KwpDtcs.parse(msg)
-        }
+        trace += "ошибки: " + tried.joinToString("; ")
+        return last
+    }
+
+    /** Опознание блока KWP 1A 9B (номер детали, название) — как при сканировании блоков. */
+    suspend fun identify(): String? {
+        keepAlive()
+        val msg = request(IDENTIFY) ?: return null
+        return Tp20Client.kwpText(msg)
     }
 
     private fun parseOrIncomplete(group: Int, msg: IntArray?): GroupRead = when {
@@ -201,7 +239,7 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         // Быстрый блок: группа двигателя — 26 байт = подтверждение + 4 кадра; дальше — выученное число.
         // Длина ответа на чтение ошибок заранее неизвестна — ждём с запасом.
         val first = when {
-            !fast || kwp == READ_DTC -> BURST
+            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY -> BURST
             else -> expected[kwp] ?: if (kwp[0] == 0x21) 5 else 2
         }
         var resp = tx(frame, first)
@@ -323,8 +361,15 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         /** Чтение ошибок KWP 18 02 FF 00 (все коды, любой статус) — разрешено владельцем 24.10.2026, без стирания (14). */
         val READ_DTC = listOf(0x18, 0x02, 0xFF, 0x00)
 
-        /** Только чтение группы, чтение ошибок и стандартная сессия. */
-        fun allowed(kwp: List<Int>) = (kwp.size == 2 && kwp[0] == 0x21 && kwp[1] in 1..255) || kwp == listOf(0x10, 0x89) || kwp == READ_DTC
+        /** Варианты чтения ошибок по порядку: 18 по статусу «все», 13 (все коды), 17 (статус всех групп). Разрешены 26.10.2026. */
+        val DTC_REQUESTS = listOf(READ_DTC, listOf(0x18, 0x00, 0xFF, 0x00), listOf(0x13), listOf(0x17, 0xFF, 0x00))
+
+        /** Опознание блока: KWP 1A 9B (чтение идентификации). */
+        val IDENTIFY = listOf(0x1A, 0x9B)
+
+        /** Только чтение: группы, ошибки, опознание и стандартная сессия. Стирание (14), запись, адаптации — нет. */
+        fun allowed(kwp: List<Int>) =
+            (kwp.size == 2 && kwp[0] == 0x21 && kwp[1] in 1..255) || kwp == listOf(0x10, 0x89) || kwp in DTC_REQUESTS || kwp == IDENTIFY
 
         /** Последний кадр сообщения (ждёт подтверждения): `1s LL LL KWP…`. */
         fun dataFrame(seq: Int, kwp: List<Int>) =

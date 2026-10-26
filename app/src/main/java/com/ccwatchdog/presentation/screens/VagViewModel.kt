@@ -24,8 +24,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// TP2.0 через VIECAR не работает (проверено 2026-10-22, 5 тестов) — по умолчанию выключено.
-data class VagUi(val scanning: Boolean = false, val progress: String? = null, val error: String? = null, val readDtc: Boolean = true, val tp20: Boolean = false)
+// TP2.0 через VIECAR работает с рецептом ELM (протокол B, сверено 24.10.2026) — по умолчанию включено.
+data class VagUi(val scanning: Boolean = false, val progress: String? = null, val error: String? = null, val readDtc: Boolean = true, val tp20: Boolean = true)
 
 class VagViewModel(app: Application) : AndroidViewModel(app) {
     private val wa = app as WatchdogApp
@@ -122,7 +122,7 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
             val tried = results.count { it.notes.any { n -> n.startsWith("TP2.0") } }
             dao.upsertCapability(
                 CapabilityEntity(
-                    "adapter.tp20", "VIECAR: VW TP2.0 в сыром режиме (ATCAF0)",
+                    "adapter.tp20", "VIECAR: VW TP2.0 (ELM протокол B)",
                     if (t > 0) SupportStatus.SUPPORTED.name else SupportStatus.UNVERIFIED.name,
                     "каналов открыто: $t, попыток: $tried", now,
                 ),
