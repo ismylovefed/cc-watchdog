@@ -96,6 +96,7 @@ class DashboardStore(private val prefs: SharedPreferences) {
                 }
                 save(pages)
             }
+            splitTpPagesOnce()
             return
         }
         prefs.edit().putBoolean(KEY_TP_PAGES_V2, true).apply()
@@ -114,6 +115,46 @@ class DashboardStore(private val prefs: SharedPreferences) {
             ) + TP_V2_ENGINE,
         )
         save(_pages.value + gearbox + boost)
+        splitTpPagesOnce()
+    }
+
+    /**
+     * v3: каждая группа TP2.0 читается ~0,33 с, поэтому на экране — по возможности одна группа (запись 26.10.2026:
+     * 3 группы на экране → значение обновлялось ~раз в секунду). Двигатель: 115 «Наддув», 20 «Откаты»,
+     * остальное — «Воздух и угол»/«Группа N»; коробка: 26 — отдельный экран. Один раз; вид приборов сохраняется.
+     */
+    private fun splitTpPagesOnce() {
+        if (prefs.getBoolean(KEY_TP_PAGES_V3, false)) return
+        prefs.edit().putBoolean(KEY_TP_PAGES_V3, true).apply()
+        save(TpPageSplit.splitTpPages(_pages.value))
+    }
+
+    object TpPageSplit {
+        fun splitTpPages(pages: List<DashPage>): List<DashPage> = pages.flatMap { p ->
+            when (p.ecu) {
+                TpPids.ENGINE -> {
+                    val byGroup = p.gauges.groupBy { TpPids.group(it.pid) }
+                    if (byGroup.size <= 1) return@flatMap listOf(p)
+                    val mainGroup = if (115 in byGroup) 115 else byGroup.keys.first()
+                    listOf(p.copy(title = if (mainGroup == 115) "Наддув" else p.title, gauges = byGroup.getValue(mainGroup))) +
+                        byGroup.filterKeys { it != mainGroup }.map { (g, list) ->
+                            DashPage(UUID.randomUUID().toString(), titleForGroup(g), TpPids.ENGINE, list)
+                        }
+                }
+                TpPids.GEARBOX -> {
+                    val temps = p.gauges.filter { TpPids.group(it.pid) == 26 }
+                    if (temps.isEmpty() || temps.size == p.gauges.size) listOf(p)
+                    else listOf(p.copy(gauges = p.gauges - temps.toSet()), DashPage(UUID.randomUUID().toString(), "Температуры сцеплений", TpPids.GEARBOX, temps))
+                }
+                else -> listOf(p)
+            }
+        }
+
+        private fun titleForGroup(g: Int?) = when (g) {
+            20 -> "Откаты"
+            3 -> "Воздух и угол"
+            else -> "Группа $g"
+        }
     }
 
     private fun save(pages: List<DashPage>) {
@@ -130,6 +171,7 @@ class DashboardStore(private val prefs: SharedPreferences) {
         private const val KEY_CAN_PAGE_V2 = "can_page_v2"
         private const val KEY_TP_PAGES = "tp_pages"
         private const val KEY_TP_PAGES_V2 = "tp_pages_v2"
+        private const val KEY_TP_PAGES_V3 = "tp_pages_v3"
 
         private val TP_V2_ENGINE = listOf(
             GaugeConf(TpPids.ENGINE, TpPids.pid(115, TpPids.BOOST_GAUGE), GaugeStyle.BAR),

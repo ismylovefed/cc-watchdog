@@ -91,6 +91,7 @@ import com.ccwatchdog.obd.protocol.Pids
 import com.ccwatchdog.obd.protocol.PollProfile
 import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.TpPids
+import com.ccwatchdog.presentation.theme.LocalStatusColors
 import androidx.compose.runtime.DisposableEffect
 import com.ccwatchdog.presentation.components.EmptyState
 import com.ccwatchdog.presentation.components.GaugeTile
@@ -369,6 +370,15 @@ private fun PageEditSheet(
 
             Text("Приборы", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
             Text("Порядок: удерживайте прибор на экране и перетащите.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (page.ecu in TpPids.ECUS) {
+                // Одна группа читается ~0,33 с (записи 24–26.10.2026).
+                val groups = page.gauges.mapNotNull { TpPids.group(it.pid) }.distinct().size
+                Text(
+                    "Групп на экране: $groups — каждое значение обновляется примерно раз в %.1f с. Чем меньше групп, тем чаще.".format(groups.coerceAtLeast(1) * 0.33),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (groups > 1) LocalStatusColors.current.unverified else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (!d.done) Text("Список появится после подключения и опроса блоков.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val candidates = (if (page.ecu != null) listOf(page.ecu) else ecus)
                 .flatMap { e ->
