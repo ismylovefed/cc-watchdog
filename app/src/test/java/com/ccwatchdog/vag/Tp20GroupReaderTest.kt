@@ -326,7 +326,7 @@ class Tp20GroupReaderTest {
             .forEach { assertFalse("$it", Tp20GroupReader.allowed(it)) }
         assertEquals(setOf(0x01, 0x02), Tp20GroupReader.ALLOWED_MODULES)
         // Блок не из согласованного списка — канал не открывается вовсе.
-        val unknown = runCatching { kotlinx.coroutines.runBlocking { Tp20GroupReader(FakeTp20Ecu(0x55) { emptyList() }, log).session(0x55) { } } }
+        val unknown = runCatching { kotlinx.coroutines.runBlocking { Tp20GroupReader(FakeTp20Ecu(0x99) { emptyList() }, log).session(0x99) { } } }
         assertTrue(unknown.exceptionOrNull() is IllegalArgumentException)
         // ABS (03): канал для опознания можно, группы — нельзя.
         val abs = runCatching { kotlinx.coroutines.runBlocking { Tp20GroupReader(FakeTp20Ecu(0x03) { emptyList() }, log).session(0x03) { it.read(1) } } }

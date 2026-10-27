@@ -38,6 +38,27 @@ class DtcAndCodingTest {
         assertEquals(listOf("P1570", "P0300", "P177F"), r.codes.map { it.pCode })
     }
 
+    /** 27.10.2026: ошибки по TP2.0 — у любого блока списка (ABS 03), группы — по-прежнему только 01/02. */
+    @Test fun dtcsOfOtherModulesAllowedGroupsNot() = runTest {
+        val ecu = FakeTp20Ecu(0x03) { req -> if (req == Tp20GroupReader.READ_DTC) listOf(0x58, 1, 0x01, 0x1F, 0x24) else listOf(0x7F, req[0], 0x11) }
+        val r = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x03) { it.readDtcs() }.getOrThrow() as KwpDtcRead.Ok
+        assertEquals(287, r.codes.single().vag)
+        val g = runCatching { Tp20GroupReader(ecu, log, clock = { 0L }).session(0x03) { it.read(1) } }
+        assertTrue(g.exceptionOrNull() is IllegalStateException)
+        assertTrue(0x46 in Tp20GroupReader.DTC_MODULES && 0x15 in Tp20GroupReader.DTC_MODULES)
+    }
+
+    /** Сохранённые ошибки скана: номер VAG у кузовных блоков, P-код — у двигателя. */
+    @Test fun storedDtcDependsOnModule() {
+        val abs = StoredDtc.parse(0x03, "K:287|36")
+        assertEquals("00287", abs.code)
+        assertTrue(abs.description!!.text.contains("G44"))
+        val ecm = StoredDtc.parse(0x01, "K:5488|36")
+        assertEquals("05488 · P1570", ecm.code)
+        assertTrue(ecm.description!!.text.contains("иммобилайзер"))
+        assertEquals("статус 24", ecm.statusText)
+    }
+
     /** Базы описаний в ресурсах: коды VAG (Ross-Tech, DQ200) и общие SAE. */
     @Test fun dtcDescriptionsFromBundledTables() {
         assertTrue(KwpDtc(5488, 0x24).description!!.text.contains("иммобилайзер"))

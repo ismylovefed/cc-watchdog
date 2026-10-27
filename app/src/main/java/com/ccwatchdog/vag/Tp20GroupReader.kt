@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
  *    не дожидаясь тайм-аута (тайминги TP2.0 ~100 мс).
  *
  * Разрешено владельцем 24.10.2026: только блоки 01 и 02, только чтение групп `21 xx`, без записи и адаптаций.
+ * 27.10.2026: чтение ошибок (без стирания) — у всех блоков списка [VagModules.ALL].
  * Кроме `21 xx` отправляется лишь `10 89` (стандартная диагностическая сессия) — один раз и только если блок
  * отказал в чтении группы. Любой другой KWP-запрос отклоняется до отправки ([allowed]).
  */
@@ -38,7 +39,7 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
      */
     suspend fun <T> session(address: Int, block: suspend (Tp20GroupReader) -> T): Result<T> {
         // Канал — к любому блоку согласованного списка (опознание 1A 9B при сканировании, 22.10.2026);
-        // группы и ошибки — только 01/02 (проверка в read/readDtcs).
+        // группы — только 01/02, ошибки — все блоки списка (проверка в read/readDtcs).
         require(address in VagModules.ALL.map { it.address }) { "блок %02X не разрешён".format(address) }
         // Номер протокола без «A» (автопоиск): иначе первый OBD-запрос после возврата уходит в SEARCHING… на 1,5 с.
         val saved = (proto.send("ATDPN", 2000, 1) as? AdapterResponse.Lines)?.lines?.firstOrNull()?.trim()?.removePrefix("A")?.takeIf { it.matches(Regex("[0-9A-C]")) } ?: "6"
@@ -170,7 +171,7 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
      * разрешены владельцем 26.10.2026). Перед вторым кругом — стандартная сессия 10 89. Только чтение.
      */
     suspend fun readDtcs(): KwpDtcRead {
-        check(address in ALLOWED_MODULES) { "ошибки блока %02X не разрешены".format(address) }
+        check(address in DTC_MODULES) { "ошибки блока %02X не разрешены".format(address) }
         keepAlive()
         val tried = mutableListOf<String>()
         var last: KwpDtcRead = KwpDtcRead.Failed("нет ответа")
@@ -357,6 +358,9 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
 
         /** Двигатель и коробка — согласие владельца 24.10.2026. */
         val ALLOWED_MODULES = setOf(0x01, 0x02)
+
+        /** Чтение ошибок — все блоки списка, согласие владельца 27.10.2026 (только чтение, стирания нет). */
+        val DTC_MODULES: Set<Int> get() = VagModules.ALL.mapTo(HashSet()) { it.address }
 
         /** Чтение ошибок KWP 18 02 FF 00 (все коды, любой статус) — разрешено владельцем 24.10.2026, без стирания (14). */
         val READ_DTC = listOf(0x18, 0x02, 0xFF, 0x00)

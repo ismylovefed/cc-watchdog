@@ -131,10 +131,19 @@ class VagTest {
         assertTrue(nonAt.toString(), nonAt.all { c ->
             c.startsWith("22F1") || c.startsWith("1902") || c.matches(Regex("[0-9A-F]{2}C00010000301[0-9A-F]?")) ||
                 c.matches(Regex("A00F8AFF32FF[0-9A-F]?")) || c.matches(Regex("1000021A9B[0-9A-F]?")) ||
-                c.matches(Regex("B[0-9A-F][0-9A-F]?")) || c.matches(Regex("A3[0-9A-F]?")) || c == "A8"
+                c.matches(Regex("B[0-9A-F][0-9A-F]?")) || c.matches(Regex("A3[0-9A-F]?")) || c == "A8" ||
+                // 27.10.2026: ошибки по TP2.0 — KWP 18/13/17 и стандартная сессия 10 89 (последний кадр 1s LLLL …)
+                c.matches(Regex("1[0-9A-F]00(041802FF00|041800FF00|0113|0317FF00|021089)[0-9A-F]?"))
         })
-        assertFalse(nonAt.any { it.startsWith("10") && !it.startsWith("1000021A9B") }) // никаких смен сессии UDS (10 xx)
-        assertFalse(nonAt.any { it.startsWith("27") || it.startsWith("2E") || it.startsWith("14") || it.startsWith("31") })
+        assertFalse(nonAt.any { it.matches(Regex("10[0-9A-F]{2}")) }) // никаких смен сессии UDS (10 xx)
+        assertTrue(nonAt.any { it.contains("1802FF00") }) // ошибки блоков без UDS читаются по TP2.0
+        // Кадры TP2.0 начинаются не с сервиса: открытие канала — с адреса блока (14C0… — блок 14), данные «1s LLLL KWP…» —
+        // с номера кадра. Запреты для них проверяем по самому KWP, открытие канала исключаем.
+        val setup = nonAt.filter { it.matches(Regex("[0-9A-F]{2}C00010000301[0-9A-F]?")) }.toSet()
+        val tpData = nonAt.filter { it.matches(Regex("1[0-9A-F]00[0-9A-F]{2}[0-9A-F]+")) && it !in setup }
+        val forbidden = listOf("27", "2E", "14", "31", "3B")
+        assertFalse((nonAt - tpData.toSet() - setup).any { c -> forbidden.any { c.startsWith(it) } })
+        assertFalse(tpData.any { c -> forbidden.any { c.substring(6).startsWith(it) } })
         assertTrue(car.sent.contains("ATAR")) // фильтр приёма снят
         assertFalse(car.raw)
     }
