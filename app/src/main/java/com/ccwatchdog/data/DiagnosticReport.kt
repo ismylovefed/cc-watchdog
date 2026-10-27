@@ -58,7 +58,7 @@ object DiagnosticReport {
             appendLine("Замечания: " + r.notes.joinToString("; "))
         }
         appendLine()
-        append("Описания — ${DtcDescriptions.SOURCE}; коды производителя без описания. Отчёт не является диагнозом.")
+        append("Описания — вики Ross-Tech (коды VAG) и SAE J2012 (общие коды), перевод приложения. Отчёт не является диагнозом.")
     }
 
     fun json(r: DtcReadResult, ctx: ReportContext, notes: Map<String, String> = emptyMap()): String {

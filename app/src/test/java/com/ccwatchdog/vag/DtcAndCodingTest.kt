@@ -26,7 +26,7 @@ class DtcAndCodingTest {
         val r = KwpDtcs.parse(intArrayOf(0x58, 2, 0x41, 0x2C, 0x23, 0x46, 0x2D, 0x24)) as KwpDtcRead.Ok
         assertEquals("16684", r.codes[0].number)
         assertEquals("P0300", r.codes[0].pCode) // 16684 − 16384
-        assertNull(r.codes[1].pCode) // 17965 — вне P0, номер VAG как есть
+        assertEquals("P1557", r.codes[1].pCode) // 17965 = 16384 + 1024 + 557
         assertEquals(KwpDtcRead.Ok(emptyList()), KwpDtcs.parse(intArrayOf(0x58, 0)))
         assertEquals(KwpDtcRead.Negative(0x11), KwpDtcs.parse(intArrayOf(0x7F, 0x18, 0x11)))
     }
@@ -36,6 +36,18 @@ class DtcAndCodingTest {
         val r = KwpDtcs.parse(intArrayOf(0x58, 3, 0x15, 0x70, 0x24, 0x03, 0x00, 0x24, 0x17, 0x7F, 0x24)) as KwpDtcRead.Ok
         assertEquals(listOf("05488", "00768", "06015"), r.codes.map { it.number })
         assertEquals(listOf("P1570", "P0300", "P177F"), r.codes.map { it.pCode })
+    }
+
+    /** Базы описаний в ресурсах: коды VAG (Ross-Tech, DQ200) и общие SAE. */
+    @Test fun dtcDescriptionsFromBundledTables() {
+        assertTrue(KwpDtc(5488, 0x24).description!!.text.contains("иммобилайзер"))
+        assertEquals(KwpDtc(5488, 0).description, KwpDtc(17978, 0).description) // старый и новый номер — один код
+        assertTrue(KwpDtc(0x17BF, 0).description!!.text.startsWith("DSG"))
+        assertTrue(com.ccwatchdog.obd.protocol.DtcDescriptions.describe("P0325")!!.contains("G61")) // VAG-название раньше общего
+        assertTrue(com.ccwatchdog.obd.protocol.DtcDescriptions.describe("U0101")!!.contains("коробк"))
+        assertTrue(com.ccwatchdog.obd.protocol.DtcDescriptions.lookupVag(513)!!.text.contains("G28"))
+        assertNull(KwpDtc(513, 0).description?.text?.takeIf { it.contains("G28") }) // 513 у MED17 — это P0201, не 00513
+        assertNull(com.ccwatchdog.obd.protocol.DtcDescriptions.describe("P9999"))
     }
 
     @Test fun onlyReadDtcIsAllowedNotClear() {
