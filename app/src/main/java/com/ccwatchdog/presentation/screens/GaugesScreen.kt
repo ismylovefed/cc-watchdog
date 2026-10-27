@@ -37,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
@@ -90,6 +91,7 @@ import com.ccwatchdog.obd.protocol.LiveState
 import com.ccwatchdog.obd.protocol.Pids
 import com.ccwatchdog.obd.protocol.PollProfile
 import com.ccwatchdog.obd.protocol.ReadKey
+import com.ccwatchdog.data.Peak
 import com.ccwatchdog.obd.protocol.TpPids
 import com.ccwatchdog.presentation.theme.LocalStatusColors
 import androidx.compose.runtime.DisposableEffect
@@ -109,6 +111,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
     val session by app.session.state.collectAsStateWithLifecycle()
     val live by engine.state.collectAsStateWithLifecycle()
     val profile by engine.profile.collectAsStateWithLifecycle()
+    val peaks by app.peaks.peaks.collectAsStateWithLifecycle()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -162,6 +165,11 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
                 modifier = Modifier.heightIn(min = 56.dp),
             )
         }
+            if (page?.ecu == TpPids.ENGINE) {
+                FilledTonalIconButton(onClick = app.peaks::reset, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Outlined.RestartAlt, contentDescription = "Сбросить мин/макс")
+                }
+            }
             if (page != null) {
                 FilledTonalIconButton(onClick = { editId = page.id }, modifier = Modifier.size(56.dp)) {
                     Icon(Icons.Outlined.Tune, contentDescription = "Настроить экран")
@@ -186,7 +194,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
 
         HorizontalPager(pager, Modifier.weight(1f), key = { pages.getOrNull(it)?.id ?: it }) { i ->
             pages.getOrNull(i)?.let { p ->
-                DashboardPageView(p, live, now, onReorder = { order -> store.update(p.copy(gauges = order + p.gauges.filterNot { it in order })) }) { editId = p.id }
+                DashboardPageView(p, live, now, peaks, onReorder = { order -> store.update(p.copy(gauges = order + p.gauges.filterNot { it in order })) }) { editId = p.id }
             }
         }
     }
@@ -209,6 +217,7 @@ fun DashboardPageView(
     page: DashPage,
     live: LiveState,
     now: Long,
+    peaks: Map<ReadKey, Peak> = emptyMap(),
     onReorder: (List<GaugeConf>) -> Unit = {},
     onEdit: () -> Unit,
 ) {
@@ -300,6 +309,7 @@ fun DashboardPageView(
                     now = now,
                     compact = compact,
                     dragging = dragging,
+                    peak = peaks[key],
                     modifier = if (dragging) {
                         Modifier.zIndex(1f).graphicsLayer {
                             translationX = dragOffset.x

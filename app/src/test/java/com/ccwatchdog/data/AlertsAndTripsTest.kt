@@ -71,6 +71,49 @@ class AlertsAndTripsTest {
         assertFalse(m.active.value.isEmpty())
     }
 
+    /** 26.10.2026: откат −4,5° держался ~1,5 с — сигнал был, плашка исчезла. Теперь держится до «Понятно». */
+    @Test fun knockAlertStaysWithPeakAfterValueReturnsToNormal() {
+        var t = now
+        var beeps = 0
+        val e = TpPids.ENGINE
+        val readings = MutableStateFlow(mapOf(r(e, TpPids.pid(20, 2), -3.0), r(e, TpPids.pid(20, 3), -4.5)))
+        val store = AlertStore(org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("alerts_knock", 0))
+        val m = AlertMonitor(TestScope(), readings, store, beep = { beeps++ }, clock = { t })
+        m.tick(); m.tick()
+        t += 1000
+        readings.value = mapOf(r(e, TpPids.pid(20, 3), -3.8, at = t))
+        m.tick()
+        t += 1000
+        readings.value = mapOf(r(e, TpPids.pid(20, 3), 0.0, at = t))
+        m.tick()
+        val a = m.active.value.single()
+        assertFalse(a.ongoing)
+        assertEquals(4.5, a.peak, 1e-9)
+        assertEquals("цил. 3", a.detail)
+        assertEquals(1, beeps)
+        t += 10 * 60_000
+        m.tick()
+        assertEquals(1, m.active.value.size) // без «Понятно» не уходит
+        m.acknowledge(AlertKind.KNOCK)
+        assertTrue(m.active.value.isEmpty())
+    }
+
+    @Test fun peaksTrackMinMaxOfEngineGaugesAndReset() {
+        var t = now
+        val p = PeakTracker { t }
+        val e = TpPids.ENGINE
+        p.update(mapOf(r(e, TpPids.pid(20, 3), 0.0), r(e, TpPids.pid(115, 4), 1940.0), r(TpPids.GEARBOX, TpPids.pid(11, 1), 60.0)))
+        p.update(mapOf(r(e, TpPids.pid(20, 3), -4.5), r(e, TpPids.pid(115, 4), 2050.0)))
+        p.update(mapOf(r(e, TpPids.pid(20, 3), -4.5, at = now - 10_000))) // устаревшее не считается
+        assertEquals(Peak(-4.5, 0.0), p.peaks.value[ReadKey(e, TpPids.pid(20, 3))])
+        assertEquals(Peak(1940.0, 2050.0), p.peaks.value[ReadKey(e, TpPids.pid(115, 4))])
+        assertNull(p.peaks.value[ReadKey(TpPids.GEARBOX, TpPids.pid(11, 1))])
+        t += 1
+        p.reset()
+        p.update(mapOf(r(e, TpPids.pid(20, 3), -4.5))) // снято до сброса
+        assertTrue(p.peaks.value.isEmpty())
+    }
+
     @Test fun tripDistanceBySpeedIntegration() {
         // 60 км/ч ровно 6 минут точками раз в секунду = 6 км; пропуск 31 с не считается.
         val pts = (0..360).map { now + it * 1000L to 60.0 } + (now + 391_000L to 60.0)

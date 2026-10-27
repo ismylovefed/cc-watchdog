@@ -42,6 +42,7 @@ class WatchdogApp : Application() {
         com.ccwatchdog.vag.GroupLiveSource(appScope, liveData, exchangeLog).start()
         dashboards.ensureTpPages()
         alerts.start()
+        appScope.launch { liveData.state.collect { peaks.update(it.readings) } }
         startBackgroundJobs()
         // Автозапись поездки: раз в секунду смотрим скорость и связь.
         appScope.launch {
@@ -158,6 +159,9 @@ class WatchdogApp : Application() {
     val refuels by lazy { com.ccwatchdog.data.RefuelStore(getSharedPreferences("fuel", Context.MODE_PRIVATE)) }
 
     val alertStore by lazy { com.ccwatchdog.data.AlertStore(getSharedPreferences("alerts", Context.MODE_PRIVATE)) }
+
+    /** Мин/макс приборов двигателя (наддув, откаты) — с момента сброса. */
+    val peaks by lazy { com.ccwatchdog.data.PeakTracker() }
 
     val alerts by lazy {
         val readings = kotlinx.coroutines.flow.MutableStateFlow(liveData.state.value.readings)

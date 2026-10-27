@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ccwatchdog.data.GaugeStyle
+import com.ccwatchdog.data.Peak
 import com.ccwatchdog.domain.ChartPoint
 import com.ccwatchdog.obd.protocol.PidDef
 import com.ccwatchdog.obd.protocol.Pids
@@ -44,6 +45,7 @@ fun gaugeTileHeight(compact: Boolean): Dp = if (compact) 168.dp else 196.dp
 /**
  * Прибор в одном из видов: число, шкала, циферблат, график. Все плитки одного размера.
  * Свежее значение — янтарь; устаревшее — приглушено с меткой; нет значения — «—», не ноль.
+ * [peak] — строка «мин · макс» внизу (приборы двигателя по группам).
  */
 @Composable
 fun GaugeTile(
@@ -55,6 +57,7 @@ fun GaugeTile(
     compact: Boolean,
     modifier: Modifier = Modifier,
     dragging: Boolean = false,
+    peak: Peak? = null,
 ) {
     val c = LocalStatusColors.current
     val fresh = r?.isFresh(now) == true
@@ -127,6 +130,15 @@ fun GaugeTile(
                     }
                 }
             }
+        }
+        peak?.let {
+            Text(
+                "мин ${def.format(it.min)}  ·  макс ${def.format(it.max)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
