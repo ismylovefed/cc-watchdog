@@ -2,17 +2,22 @@ package com.ccwatchdog.vag
 
 /**
  * Код ошибки KWP2000 блока VW: 2 байта — номер VAG (как в VAG-COM, 5 цифр), [status] — байт статуса.
- * Два вида номеров: старые 16384–17383 = P0000–P0999 (номер − 16384, например 16684 = P0300);
+ * Два вида номеров: старые 16384 + 1024·N + xxx = PNxxx (16684 = P0300, 17978 = P1570, 18884 = P2452);
  * у новых блоков (MED17, DQ200) номер < 16384 — это P-код в шестнадцатеричном виде (768 = 0x0300 = P0300,
  * 5488 = 0x1570 = P1570; так показывает VAG-COM: 005489 = P1571). Для остальных P-код не выводится.
  */
 data class KwpDtc(val vag: Int, val status: Int) {
     val number: String get() = "%05d".format(vag)
-    val pCode: String? get() = when (vag) {
-        in 16384..17383 -> "P%04d".format(vag - 16384)
-        in 1 until 16384 -> "P%04X".format(vag)
+    val pCode: String? get() = when {
+        vag in 16384 until 16384 + 4 * 1024 && (vag - 16384) % 1024 < 1000 -> "P%d%03d".format((vag - 16384) / 1024, (vag - 16384) % 1024)
+        vag in 1 until 16384 -> "P%04X".format(vag)
         else -> null
     }
+
+    /** Описание: по P-коду; для старых номеров (≥ 16384) ещё и по номеру VAG-COM. */
+    val description: com.ccwatchdog.obd.protocol.DtcDescriptions.Entry?
+        get() = pCode?.let { com.ccwatchdog.obd.protocol.DtcDescriptions.lookup(it) }
+            ?: if (vag >= 16384) com.ccwatchdog.obd.protocol.DtcDescriptions.lookupVag(vag) else null
     val raw: String get() = "%02X %02X %02X".format(vag shr 8, vag and 0xFF, status)
 }
 

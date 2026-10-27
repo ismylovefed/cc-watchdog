@@ -294,14 +294,16 @@ private fun DtcList(address: Int, r: com.ccwatchdog.vag.KwpDtcRead) {
                 Text("Ошибок нет", style = MaterialTheme.typography.bodyLarge, color = c.ok)
             } else {
                 r.codes.forEach { d ->
-                    val desc = d.pCode?.let { com.ccwatchdog.obd.protocol.DtcDescriptions.describe(it) }
+                    val desc = d.description
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(d.number, fontFamily = GaugeFont, style = MaterialTheme.typography.titleMedium, color = c.error)
-                        Text(
-                            listOfNotNull(d.pCode, desc).joinToString(" — ").ifEmpty { "описание по номеру VAG не встроено" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                listOfNotNull(d.pCode, desc?.text ?: "описание не найдено").joinToString(" — "),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            desc?.let { Text(it.source, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
                         Text("стат. %02X".format(d.status), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

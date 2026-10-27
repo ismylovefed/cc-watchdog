@@ -261,7 +261,8 @@ private fun KindLine(title: String, value: String, color: androidx.compose.ui.gr
 
 @Composable
 private fun CodeRow(code: String, note: String?, h: CodeHistory?, onNote: (String) -> Unit) {
-    val desc = DtcDescriptions.describe(code)
+    val entry = DtcDescriptions.lookup(code)
+    val desc = entry?.text
     Column(
         Modifier.fillMaxWidth().clickable { onNote(code) }.padding(start = 12.dp, top = 4.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -278,7 +279,7 @@ private fun CodeRow(code: String, note: String?, h: CodeHistory?, onNote: (Strin
         }
         Text(
             listOfNotNull(
-                if (desc != null) DtcDescriptions.SOURCE else null,
+                entry?.source,
                 h?.let { "впервые ${dtFmt.format(Date(it.firstSeen))}, чтений с кодом: ${it.times}" },
             ).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall,
