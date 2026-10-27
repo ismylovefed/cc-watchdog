@@ -31,6 +31,13 @@ class DtcAndCodingTest {
         assertEquals(KwpDtcRead.Negative(0x11), KwpDtcs.parse(intArrayOf(0x7F, 0x18, 0x11)))
     }
 
+    /** 27.10.2026: двигатель CDAB вернул 05488 — новый вид номера, P-код шестнадцатеричный. */
+    @Test fun kwpDtcHexPCodeForNewModules() {
+        val r = KwpDtcs.parse(intArrayOf(0x58, 3, 0x15, 0x70, 0x24, 0x03, 0x00, 0x24, 0x17, 0x7F, 0x24)) as KwpDtcRead.Ok
+        assertEquals(listOf("05488", "00768", "06015"), r.codes.map { it.number })
+        assertEquals(listOf("P1570", "P0300", "P177F"), r.codes.map { it.pCode })
+    }
+
     @Test fun onlyReadDtcIsAllowedNotClear() {
         assertTrue(Tp20GroupReader.allowed(Tp20GroupReader.READ_DTC))
         assertFalse(Tp20GroupReader.allowed(listOf(0x14, 0xFF, 0x00))) // стирание
