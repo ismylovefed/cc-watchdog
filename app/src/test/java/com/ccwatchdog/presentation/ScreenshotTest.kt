@@ -147,6 +147,23 @@ class ScreenshotTest {
     }
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesKnockPeaks() {
+        val now = 100_000L
+        val T = com.ccwatchdog.obd.protocol.TpPids
+        val gauges = (1..4).map { GaugeConf(T.ENGINE, T.pid(20, it), GaugeStyle.NUMBER) }
+        val readings = (1..4).associate { c -> ReadKey(T.ENGINE, T.pid(20, c)) to Reading(T.pid(20, c), 0.0, now - 200, ReadingStatus.OK, now - 200, null, T.ENGINE) }
+        val peaks = mapOf(ReadKey(T.ENGINE, T.pid(20, 2)) to com.ccwatchdog.data.Peak(-3.0, 0.0), ReadKey(T.ENGINE, T.pid(20, 3)) to com.ccwatchdog.data.Peak(-4.5, 0.0))
+        rule.setContent {
+            WatchdogTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                    DashboardPageView(DashPage("k", "Откаты", T.ENGINE, gauges), LiveState(Discovery(), readings), now, peaks) {}
+                }
+            }
+        }
+        save("teyes_knock_peaks")
+    }
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesCanDashboard() {
         val now = 100_000L
         val P = com.ccwatchdog.obd.protocol.CanPids

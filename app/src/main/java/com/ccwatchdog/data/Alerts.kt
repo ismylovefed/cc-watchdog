@@ -30,8 +30,21 @@ data class AlertConfig(val enabled: Boolean = true, val thresholds: Map<AlertKin
     fun on(k: AlertKind) = enabled && k !in off
 }
 
-/** Сработавшее правило: значение, которое его вызвало. */
-data class ActiveAlert(val kind: AlertKind, val value: Double, val sinceMillis: Long)
+/**
+ * Сработавшее правило. Держится до «Понятно», даже когда значение вернулось в норму
+ * (откат длится доли секунды — без этого плашка исчезала раньше, чем на неё посмотрят).
+ * [peak] — худшее значение с [peakMillis], [detail] — где (цилиндр), [ongoing] — нарушено сейчас.
+ */
+data class ActiveAlert(
+    val kind: AlertKind,
+    val value: Double,
+    val sinceMillis: Long,
+    val peak: Double = value,
+    val peakMillis: Long = sinceMillis,
+    val lastHitMillis: Long = sinceMillis,
+    val ongoing: Boolean = true,
+    val detail: String? = null,
+)
 
 object AlertRules {
     /** Наддув считается «полным газом», если заданное давление выше этого, мбар абс. */
@@ -68,6 +81,13 @@ object AlertRules {
         check(AlertKind.VOLTAGE_HIGH, voltage)
         return out
     }
+
+    /** Цилиндр с самым большим откатом сейчас — «цил. N». */
+    fun knockDetail(readings: Map<ReadKey, Reading>, now: Long): String? = (1..4)
+        .mapNotNull { c -> readings.entries.firstOrNull { (k, r) -> k.pid == TpPids.pid(20, c) && r.isFresh(now) }?.value?.value?.let { c to abs(it) } }
+        .filter { it.second > 0 }
+        .maxByOrNull { it.second }
+        ?.let { "цил. ${it.first}" }
 }
 
 /** Настройки предупреждений — SharedPreferences. */
@@ -97,7 +117,7 @@ class AlertStore(private val prefs: SharedPreferences) {
 
 /**
  * Следит за показаниями: правило срабатывает, если нарушено в 2 проверках подряд (~1 с), — защита от одиночного выброса.
- * Новое срабатывание — сигнал [beep]. «Понятно» глушит правило на [MUTE_MS].
+ * Новое срабатывание — сигнал [beep]; плашка остаётся до «Понятно», которое глушит правило на [MUTE_MS].
  */
 class AlertMonitor(
     private val scope: CoroutineScope,
@@ -127,16 +147,39 @@ class AlertMonitor(
 
     internal fun tick() {
         val now = clock()
-        val hit = AlertRules.evaluate(readings.value, now, store.config.value)
+        val cfg = store.config.value
+        val current = readings.value
+        val hit = AlertRules.evaluate(current, now, cfg)
         AlertKind.entries.forEach { k -> if (k in hit) pending[k] = (pending[k] ?: 0) + 1 else pending.remove(k) }
-        val prev = _active.value.associateBy { it.kind }
-        val next = hit.filter { (k, _) -> (pending[k] ?: 0) >= 2 && (mutedUntil[k] ?: 0) <= now }
-            .map { (k, v) -> ActiveAlert(k, v, prev[k]?.sinceMillis ?: now) }
-        if (next.any { it.kind !in prev }) beep()
-        _active.value = next
+        val latched = _active.value.filter { cfg.on(it.kind) }.associateBy { it.kind }.toMutableMap()
+        latched.replaceAll { _, a -> a.copy(ongoing = false) }
+        var sound = false
+        hit.forEach { (k, v) ->
+            if ((pending[k] ?: 0) < 2 || (mutedUntil[k] ?: 0) > now) return@forEach
+            val prev = latched[k]
+            val worse = prev == null || (if (k.above) v > prev.peak else v < prev.peak)
+            // Сигнал — на новое срабатывание и на повтор после [REPEAT_MS] тишины, не на каждую проверку.
+            if (prev == null || now - prev.lastHitMillis > REPEAT_MS) sound = true
+            val detail = if (k == AlertKind.KNOCK) AlertRules.knockDetail(current, now) else null
+            latched[k] = if (prev == null) {
+                ActiveAlert(k, v, now, detail = detail)
+            } else {
+                prev.copy(
+                    value = v,
+                    peak = if (worse) v else prev.peak,
+                    peakMillis = if (worse) now else prev.peakMillis,
+                    detail = if (worse) detail else prev.detail,
+                    lastHitMillis = now,
+                    ongoing = true,
+                )
+            }
+        }
+        if (sound) beep()
+        _active.value = AlertKind.entries.mapNotNull { latched[it] }
     }
 
     companion object {
         const val MUTE_MS = 5 * 60_000L
+        const val REPEAT_MS = 30_000L
     }
 }

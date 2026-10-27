@@ -62,8 +62,11 @@ fun AlertBanner() {
                 Icon(Icons.Outlined.Warning, contentDescription = null, tint = c.error, modifier = Modifier.size(32.dp))
                 Column(Modifier.weight(1f)) {
                     Text(a.kind.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                    val where = a.detail?.let { ", $it" } ?: ""
+                    val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(a.peakMillis))
+                    val now = if (a.ongoing) "сейчас ${fmt(a.kind, a.value)}" else "сейчас в норме"
                     Text(
-                        "сейчас ${fmt(a.kind, a.value)} · порог ${if (a.kind.above) ">" else "<"} ${fmt(a.kind, cfg.threshold(a.kind))}",
+                        "пик ${fmt(a.kind, a.peak)}$where в $time · $now · порог ${if (a.kind.above) ">" else "<"} ${fmt(a.kind, cfg.threshold(a.kind))}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -86,7 +89,7 @@ fun AlertSettingsPanel() {
             Column(Modifier.weight(1f)) {
                 Text("Предупреждения", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Красная плашка и звуковой сигнал. «Понятно» — тишина на 5 минут. Пороги — ориентиры, меняйте под себя.",
+                    "Красная плашка и звуковой сигнал. Плашка держится до «Понятно» — тишина на 5 минут. Пороги — ориентиры, меняйте под себя.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
