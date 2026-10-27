@@ -2,12 +2,17 @@ package com.ccwatchdog.vag
 
 /**
  * Код ошибки KWP2000 блока VW: 2 байта — номер VAG (как в VAG-COM, 5 цифр), [status] — байт статуса.
- * Для номеров 16384–17383 есть общеизвестное соответствие P0000–P0999 (номер − 16384, например 16684 = P0300);
- * для остальных P-код не выводится — номер VAG показывается как есть.
+ * Два вида номеров: старые 16384–17383 = P0000–P0999 (номер − 16384, например 16684 = P0300);
+ * у новых блоков (MED17, DQ200) номер < 16384 — это P-код в шестнадцатеричном виде (768 = 0x0300 = P0300,
+ * 5488 = 0x1570 = P1570; так показывает VAG-COM: 005489 = P1571). Для остальных P-код не выводится.
  */
 data class KwpDtc(val vag: Int, val status: Int) {
     val number: String get() = "%05d".format(vag)
-    val pCode: String? get() = if (vag in 16384..17383) "P%04d".format(vag - 16384) else null
+    val pCode: String? get() = when (vag) {
+        in 16384..17383 -> "P%04d".format(vag - 16384)
+        in 1 until 16384 -> "P%04X".format(vag)
+        else -> null
+    }
     val raw: String get() = "%02X %02X %02X".format(vag shr 8, vag and 0xFF, status)
 }
 
