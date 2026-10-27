@@ -18,6 +18,16 @@ data class KwpDtc(val vag: Int, val status: Int) {
     val description: com.ccwatchdog.obd.protocol.DtcDescriptions.Entry?
         get() = pCode?.let { com.ccwatchdog.obd.protocol.DtcDescriptions.lookup(it) }
             ?: if (vag >= 16384) com.ccwatchdog.obd.protocol.DtcDescriptions.lookupVag(vag) else null
+
+    /** P-код — только у двигателя и коробки; у остальных блоков номер — это код VAG-COM (00287, 01316…). */
+    fun pCodeFor(address: Int): String? = if (address in PCODE_MODULES) pCode else null
+
+    fun descriptionFor(address: Int): com.ccwatchdog.obd.protocol.DtcDescriptions.Entry? =
+        if (address in PCODE_MODULES) description else com.ccwatchdog.obd.protocol.DtcDescriptions.lookupVag(vag)
+
+    companion object {
+        private val PCODE_MODULES = setOf(0x01, 0x02)
+    }
     val raw: String get() = "%02X %02X %02X".format(vag shr 8, vag and 0xFF, status)
 }
 

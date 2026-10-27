@@ -31,13 +31,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ccwatchdog.data.VagModuleEntity
 import com.ccwatchdog.domain.SupportStatus
 import com.ccwatchdog.logging.ReportExporter
-import com.ccwatchdog.obd.protocol.DtcDescriptions
 import com.ccwatchdog.presentation.components.EmptyState
 import com.ccwatchdog.presentation.components.Panel
 import com.ccwatchdog.presentation.components.StatusChip
 import com.ccwatchdog.presentation.theme.GaugeFont
 import com.ccwatchdog.presentation.theme.LocalStatusColors
-import com.ccwatchdog.vag.UdsDtc
+import com.ccwatchdog.vag.StoredDtc
 import com.ccwatchdog.vag.VagModules
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -59,13 +58,13 @@ fun VagSection(ready: Boolean, onOpenConnection: () -> Unit, vm: VagViewModel = 
         Panel(Modifier.fillMaxWidth()) {
             Text("Сканирование блоков", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Только чтение: идентификация (UDS 22 F187/F189/F197) и ошибки (UDS 19 02). Для не ответивших — попытка VW TP2.0 (KWP 1A 9B). " +
+                "Только чтение: идентификация (UDS 22 F187/F189/F197) и ошибки (UDS 19 02). Для остальных — VW TP2.0: опознание (KWP 1A 9B) и ошибки (KWP 18). Стирания нет. " +
                     "Адреса — из таблицы сообщества, подтверждаются только ответом. На время сканирования опрос приборов приостановлен.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Option("Читать ошибки блоков", ui.readDtc, vm::setReadDtc)
-            Option("Пробовать TP2.0 для не ответивших", ui.tp20, vm::setTp20)
+            Option("Пробовать TP2.0 (блоки без UDS)", ui.tp20, vm::setTp20)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = vm::scan, enabled = ready && !ui.scanning, modifier = Modifier.heightIn(min = 56.dp)) {
                     Text(if (ui.scanning) "Сканирование…" else "Сканировать блоки")
@@ -92,7 +91,7 @@ fun VagSection(ready: Boolean, onOpenConnection: () -> Unit, vm: VagViewModel = 
 
         if (modules.isEmpty()) {
             Panel(Modifier.fillMaxWidth()) {
-                EmptyState(Icons.Outlined.Memory, "Блоки ещё не сканировались", "В списке: " + VagModules.ALL.joinToString(", ") { it.label })
+                EmptyState(Icons.Outlined.Memory, "Блоки ещё не сканировались", "В списке %d блоков PQ46: ".format(VagModules.ALL.size) + VagModules.ALL.joinToString(", ") { "%02X".format(it.address) })
             }
         } else {
             modules.forEach { ModuleCard(it) }
@@ -168,12 +167,11 @@ fun ModuleCard(m: VagModuleEntity) {
             m.dtcs == null -> Unit
             m.dtcs.isEmpty() -> InfoLine("Ошибки", "нет")
             else -> m.dtcs.split(";").forEach { entry ->
-                val code = entry.substringBefore("|")
-                val status = entry.substringAfter("|").toIntOrNull() ?: 0
-                val desc = DtcDescriptions.describe(code.substringBefore(" "))
+                val d = StoredDtc.parse(m.address, entry)
+                val desc = d.description?.text
                 Column(Modifier.padding(vertical = 2.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(code, fontFamily = GaugeFont, style = MaterialTheme.typography.titleMedium, color = c.error)
+                        Text(d.code, fontFamily = GaugeFont, style = MaterialTheme.typography.titleMedium, color = c.error)
                         Text(
                             desc ?: "описание отсутствует",
                             style = MaterialTheme.typography.bodyMedium,
@@ -181,7 +179,7 @@ fun ModuleCard(m: VagModuleEntity) {
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    Text(UdsDtc(code, 0, status).statusText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(listOfNotNull(d.statusText, d.description?.source).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

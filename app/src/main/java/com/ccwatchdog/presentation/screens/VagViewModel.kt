@@ -11,9 +11,9 @@ import com.ccwatchdog.data.VagModuleEntity
 import com.ccwatchdog.domain.SupportStatus
 import com.ccwatchdog.logging.ExchangeLog
 import com.ccwatchdog.obd.Phase
-import com.ccwatchdog.obd.protocol.DtcDescriptions
 import com.ccwatchdog.vag.ModuleScan
 import com.ccwatchdog.vag.ModuleScanner
+import com.ccwatchdog.vag.StoredDtc
 import com.ccwatchdog.vag.VagModules
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -94,7 +94,9 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                 swVersion = r.swVersion,
                 systemName = r.systemName,
                 identification = r.identification,
-                dtcs = r.dtcs?.joinToString(";") { "${it.display}|${it.status}" },
+                // UDS: «код FTB|статус»; TP2.0: «K:номер|статус» (номер VAG, расшифровка зависит от блока).
+                dtcs = if (r.dtcs == null && r.kwpDtcs == null) null
+                else (r.dtcs.orEmpty().map { "${it.display}|${it.status}" } + r.kwpDtcs.orEmpty().map { "K:${it.vag}|${it.status}" }).joinToString(";"),
                 notes = r.notes.joinToString("\n").ifEmpty { null },
                 checkedAt = r.checkedAtMillis,
                 lastOkAt = if (ok) r.checkedAtMillis else prev?.lastOkAt,
@@ -104,6 +106,9 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
         dao.upsertCapability(CapabilityEntity("block.%02X.identify".format(r.module.address), r.module.label, r.status.name, evidence, r.checkedAtMillis))
         if (r.dtcs != null) {
             dao.upsertCapability(CapabilityEntity("block.%02X.uds_dtc_read".format(r.module.address), r.module.label, SupportStatus.SUPPORTED.name, "UDS 19 02: кодов ${r.dtcs.size}", r.checkedAtMillis))
+        }
+        if (r.kwpDtcs != null) {
+            dao.upsertCapability(CapabilityEntity("block.%02X.kwp_dtc_read".format(r.module.address), r.module.label, SupportStatus.SUPPORTED.name, "TP2.0 KWP 18: кодов ${r.kwpDtcs.size}", r.checkedAtMillis))
         }
     }
 
@@ -147,8 +152,8 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                     m.dtcs == null -> Unit
                     m.dtcs.isEmpty() -> appendLine("  ошибки: нет")
                     else -> m.dtcs.split(";").forEach { d ->
-                        val code = d.substringBefore("|")
-                        appendLine("  ошибка: $code — ${DtcDescriptions.describe(code.substringBefore(" ")) ?: "описание отсутствует"}")
+                        val v = StoredDtc.parse(m.address, d)
+                        appendLine("  ошибка: ${v.code} — ${v.description?.text ?: "описание отсутствует"}; ${v.statusText}")
                     }
                 }
                 m.notes?.lines()?.forEach { appendLine("  · $it") }
