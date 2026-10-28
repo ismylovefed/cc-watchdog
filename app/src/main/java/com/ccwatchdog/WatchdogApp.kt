@@ -43,6 +43,7 @@ class WatchdogApp : Application() {
         dashboards.ensureTpPages()
         alerts.start()
         appScope.launch { liveData.state.collect { peaks.update(it.readings) } }
+        appScope.launch { behavior.behavior.collect { com.ccwatchdog.vag.Tp20GroupReader.fastAckDefault = it.fastAck } }
         startBackgroundJobs()
         // Автозапись поездки: раз в секунду смотрим скорость и связь.
         appScope.launch {

@@ -5,6 +5,12 @@ interface AdapterProtocol {
     /** Только безопасные команды идентификации; без записи и сброса ошибок. */
     suspend fun initialize(onStep: (InitStep) -> Unit = {}): InitReport
     suspend fun send(command: String, timeoutMs: Long, retries: Int = 0): AdapterResponse
+
+    /**
+     * Команда, на которую ответа из шины не будет (подтверждение TP2.0): кадр уходит, ожидание адаптера
+     * (ATST) прерывается сразу. По умолчанию — обычная отправка.
+     */
+    suspend fun sendNoWait(command: String, timeoutMs: Long): AdapterResponse = send(command, timeoutMs, 0)
 }
 
 sealed interface AdapterResponse {

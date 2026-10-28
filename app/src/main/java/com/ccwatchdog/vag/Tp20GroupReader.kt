@@ -20,7 +20,12 @@ import kotlinx.coroutines.withContext
  * Кроме `21 xx` отправляется лишь `10 89` (стандартная диагностическая сессия) — один раз и только если блок
  * отказал в чтении группы. Любой другой KWP-запрос отклоняется до отправки ([allowed]).
  */
-class Tp20GroupReader(private val proto: AdapterProtocol, private val log: ExchangeLog, private val clock: () -> Long = System::currentTimeMillis) {
+class Tp20GroupReader(
+    private val proto: AdapterProtocol,
+    private val log: ExchangeLog,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val fastAck: Boolean = fastAckDefault,
+) {
 
     class Disconnected : Exception("связь с адаптером потеряна")
 
@@ -269,6 +274,7 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
                                 return null
                             }
                             // Повтор уже принятого кадра (наше подтверждение опоздало) — пропускаем.
+                            if (lastAckNoWait) disableNoWaitAck()
                             continue
                         }
                         rxSeq = (seq + 1) and 0x0F
@@ -279,7 +285,7 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
                 }
             }
             if (last) {
-                needAck?.let { tx("B%X".format(it), 1) }
+                needAck?.let { tx("B%X".format(it), 1, noWait = noWaitAck) }
                 flushChannelTest()
                 val msg = Tp20Client.assemble(data)
                 // Подтверждение блока + кадры данных (по 7 байт, с 2 байтами длины).
@@ -310,13 +316,29 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         return null
     }
 
-    /** Кадр в шину; с цифрой числа ответов, если адаптер её понимает. */
-    private suspend fun tx(hex: String, expect: Int): AdapterResponse {
+    /**
+     * Последнее подтверждение ответа — без ожидания ATST ([com.ccwatchdog.data.Behavior.fastAck], выкл. по умолчанию): ответа на него
+     * из шины нет, а ожидание — около половины цикла группы (журнал 26.10.2026 19:29: 175 мс из ~330).
+     * Если после такого подтверждения блок повторил кадр (подтверждение не дошло) — до конца сеанса как раньше.
+     */
+    private var noWaitAck = fastAck
+    private var lastAckNoWait = false
+
+    private fun disableNoWaitAck() {
+        if (!noWaitAck) return
+        noWaitAck = false
+        trace += "быстрое подтверждение не дошло (блок повторил кадр) — выключено до конца сеанса"
+        log.info("TP2.0: быстрое подтверждение не дошло — выключено до конца сеанса")
+    }
+
+    /** Кадр в шину; с цифрой числа ответов, если адаптер её понимает. [noWait] — не ждать ответа из шины. */
+    private suspend fun tx(hex: String, expect: Int, noWait: Boolean = false): AdapterResponse {
         if (!hex.startsWith("B") && !hex.startsWith("A1")) flushChannelTest()
         lastTx = clock()
+        if (hex.startsWith("B")) lastAckNoWait = noWait
         var r: AdapterResponse? = null
         if (countDigit) {
-            val first = cmd(hex + "%X".format(expect.coerceIn(1, 15)))
+            val first = cmd(hex + "%X".format(expect.coerceIn(1, 15)), noWait)
             if (first !is AdapterResponse.Error || !first.message.contains("не распознана")) {
                 r = first
             } else {
@@ -324,7 +346,7 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
                 trace += "адаптер не принимает цифру числа ответов — без неё"
             }
         }
-        val resp = r ?: cmd(hex)
+        val resp = r ?: cmd(hex, noWait)
         if (Tp20Client.frames(resp).any { it.size == 1 && it[0] == 0xA3 }) channelTestPending = true
         return resp
     }
@@ -343,13 +365,16 @@ class Tp20GroupReader(private val proto: AdapterProtocol, private val log: Excha
         cmd("A1" + PARAMS)
     }
 
-    private suspend fun cmd(c: String): AdapterResponse {
-        val r = proto.send(c, 3000, 0)
+    private suspend fun cmd(c: String, noWait: Boolean = false): AdapterResponse {
+        val r = if (noWait) proto.sendNoWait(c, 3000) else proto.send(c, 3000, 0)
         if (r is AdapterResponse.Disconnected) throw Disconnected()
         return r
     }
 
     companion object {
+        /** Настройка «Быстрое подтверждение TP2.0» — ставит WatchdogApp из [com.ccwatchdog.data.BehaviorStore]. */
+        @Volatile var fastAckDefault = false
+
         /** Максимум кадров в одном ответе адаптера (одна шестнадцатеричная цифра). */
         private const val BURST = 15
         /** Параметры канала тестера: блок 15 кадров, T1 100 мс, T3 5 мс (для A0 и ответа A1). */

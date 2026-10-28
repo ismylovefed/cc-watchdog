@@ -58,7 +58,16 @@ class ElmChannel(
         r
     }
 
-    private suspend fun once(command: String, timeoutMs: Long): AdapterResponse {
+    /**
+     * Команда без ожидания ответа из шины: сразу за ней — пробел. Занятый адаптер прерывает ожидание
+     * («STOPPED») уже после отправки кадра; свободный пробел пропускает (ELM игнорирует пробелы в командах),
+     * поэтому следующая команда не портится. «STOPPED» из ответа убирается — кадры, успевшие прийти, остаются.
+     */
+    suspend fun executeInterrupting(command: String, timeoutMs: Long): AdapterResponse = mutex.withLock {
+        once(command, timeoutMs, interrupt = true)
+    }
+
+    private suspend fun once(command: String, timeoutMs: Long, interrupt: Boolean = false): AdapterResponse {
         val ch = inbox ?: return AdapterResponse.Disconnected(null).also { log.error("$command: нет соединения") }
 
         // Остатки предыдущего ответа (например, после тайм-аута) не должны попасть в новый.
@@ -75,6 +84,7 @@ class ElmChannel(
         log.tx(command)
         try {
             transport.write((command + "\r").toByteArray(Charsets.US_ASCII))
+            if (interrupt) transport.write(" ".toByteArray(Charsets.US_ASCII))
         } catch (e: Exception) {
             log.error("$command: ошибка записи: ${e.message}")
             return AdapterResponse.Disconnected(null)
@@ -99,7 +109,7 @@ class ElmChannel(
             false -> disconnected(command, raw)
             true -> {
                 log.rx(ExchangeLog.visible(raw))
-                ElmResponseParser.parse(raw, command)
+                ElmResponseParser.parse(if (interrupt) raw.replace("STOPPED", "") else raw, command)
             }
         }
     }

@@ -8,19 +8,24 @@ import com.ccwatchdog.obd.protocol.Reading
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Поведение приложения: автоподключение и автозапись поездки (включены по просьбе владельца 24.10.2026). */
-data class Behavior(val autoConnect: Boolean = true, val autoRecord: Boolean = true)
+/**
+ * Поведение приложения: автоподключение и автозапись поездки (включены по просьбе владельца 24.10.2026);
+ * быстрое подтверждение TP2.0 — опыт, выключено (28.10.2026, на машине не проверено).
+ */
+data class Behavior(val autoConnect: Boolean = true, val autoRecord: Boolean = true, val fastAck: Boolean = false)
 
 class BehaviorStore(private val prefs: SharedPreferences) {
-    private val _b = MutableStateFlow(Behavior(prefs.getBoolean("auto_connect", true), prefs.getBoolean("auto_record", true)))
+    private val _b = MutableStateFlow(Behavior(prefs.getBoolean("auto_connect", true), prefs.getBoolean("auto_record", true), prefs.getBoolean("tp20_fast_ack", false)))
     val behavior: StateFlow<Behavior> = _b
 
     fun setAutoConnect(v: Boolean) = save(_b.value.copy(autoConnect = v))
     fun setAutoRecord(v: Boolean) = save(_b.value.copy(autoRecord = v))
+    fun setFastAck(v: Boolean) = save(_b.value.copy(fastAck = v))
 
     private fun save(b: Behavior) {
         _b.value = b
-        prefs.edit().putBoolean("auto_connect", b.autoConnect).putBoolean("auto_record", b.autoRecord).apply()
+        prefs.edit().putBoolean("auto_connect", b.autoConnect).putBoolean("auto_record", b.autoRecord)
+            .putBoolean("tp20_fast_ack", b.fastAck).apply()
     }
 }
 
