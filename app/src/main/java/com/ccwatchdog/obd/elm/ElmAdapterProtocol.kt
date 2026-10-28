@@ -36,6 +36,9 @@ class ElmAdapterProtocol(private val channel: ElmChannel) : AdapterProtocol {
     override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse =
         channel.execute(command, timeoutMs, retries)
 
+    override suspend fun sendNoWait(command: String, timeoutMs: Long): AdapterResponse =
+        channel.executeInterrupting(command, timeoutMs)
+
     override suspend fun initialize(onStep: (InitStep) -> Unit): InitReport {
         val steps = mutableListOf<InitStep>()
         suspend fun run(c: Cmd): AdapterResponse {

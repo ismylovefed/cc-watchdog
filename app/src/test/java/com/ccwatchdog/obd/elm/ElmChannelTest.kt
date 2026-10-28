@@ -36,6 +36,13 @@ class ElmChannelTest {
         assertEquals(listOf("41 00 BE 3F A8 13"), (ch.execute("0100", 1000) as AdapterResponse.Lines).lines)
     }
 
+    /** Подтверждение TP2.0 без ожидания: пробел прерывает ATST, кадр блока, успевший прийти, остаётся. */
+    @Test fun interruptingCommandStopsWaitAndKeepsFrames() = runTest {
+        val (t, ch) = open { cmd -> if (cmd == " ") reply("300 A3\rSTOPPED\r\r>") else FakeReply.Silent }
+        assertEquals(listOf("300 A3"), (ch.executeInterrupting("B41", 1000) as AdapterResponse.Lines).lines)
+        assertEquals(listOf("B41", " "), t.written)
+    }
+
     @Test fun silenceGivesTimeout() = runTest {
         val (_, ch) = open { FakeReply.Silent }
         assertEquals(AdapterResponse.Timeout(""), ch.execute("ATZ", 1000))

@@ -28,9 +28,21 @@ internal class FakeTp20Ecu(
     private val channelTestAfter: Int? = null,
     /** Ответы на OBD-запросы сервиса 01 («010C» и т. п.). */
     private val obd: (String) -> AdapterResponse? = { null },
+    /** Подтверждения «без ожидания» не доходят до блока — он повторяет последний кадр в начале следующего ответа. */
+    private val loseNoWaitAcks: Boolean = false,
     private val answer: (List<Int>) -> List<Int>,
 ) : AdapterProtocol {
     val sent = mutableListOf<String>()
+    val noWait = mutableListOf<String>()
+    private var lastFrame: String? = null
+    private var repeatLast = false
+
+    override suspend fun sendNoWait(command: String, timeoutMs: Long): AdapterResponse {
+        noWait += command
+        if (!loseNoWaitAcks) return send(command, timeoutMs, 0)
+        repeatLast = true
+        return AdapterResponse.NoData
+    }
     val kwp = mutableListOf<List<Int>>()
     var opens = 0
     private var replies = 0
@@ -90,10 +102,13 @@ internal class FakeTp20Ecu(
                 val payload = listOf(msg.size shr 8, msg.size and 0xFF) + msg
                 val chunks = payload.chunked(7)
                 val out = mutableListOf("300 B%X".format(rxSeq))
+                if (repeatLast) lastFrame?.let { out.add(0, it) }
+                repeatLast = false
                 chunks.forEachIndexed { i, ch ->
                     val op = if (i == chunks.lastIndex) 0x1 else 0x2
                     val f = "300 " + (listOf((op shl 4) or txSeq) + ch).joinToString(" ") { "%02X".format(it) }
                     if (!(dropOnce && i == 1)) out += f
+                    lastFrame = f
                     txSeq = (txSeq + 1) and 0x0F
                 }
                 dropOnce = false
@@ -183,6 +198,24 @@ class Tp20GroupReaderTest {
         assertEquals(1, ecu.opens) // без переоткрытия канала
         assertTrue("A10F8AFF32FF" in ecu.sent)
         assertEquals(1, ecu.acksBeforeA1) // сначала подтверждение данных, потом A1
+    }
+
+    @Test fun fastAckSendsLastAckWithoutWaiting() = runTest {
+        val ecu = FakeTp20Ecu(0x02, answer = ::dsg)
+        val reads = Tp20GroupReader(ecu, log, clock = { 0L }, fastAck = true).session(0x02) { s -> listOf(97, 96).map { s.read(it) } }.getOrThrow()
+        assertTrue(reads.all { it is GroupRead.Ok })
+        assertEquals(listOf("B31", "B61"), ecu.noWait)
+    }
+
+    /** Подтверждение без ожидания не дошло — блок повторил кадр; дальше подтверждения как раньше, данные целы. */
+    @Test fun lostFastAckFallsBackToNormalAck() = runTest {
+        val ecu = FakeTp20Ecu(0x02, loseNoWaitAcks = true, answer = ::dsg)
+        val reader = Tp20GroupReader(ecu, log, clock = { 0L }, fastAck = true)
+        val reads = reader.session(0x02) { s -> listOf(97, 96, 97).map { s.read(it) } }.getOrThrow()
+        assertTrue(reads.all { it is GroupRead.Ok })
+        assertEquals(listOf("B31"), ecu.noWait)
+        assertTrue("B61" in ecu.sent && "B91" in ecu.sent)
+        assertTrue(reader.trace.any { it.contains("быстрое подтверждение не дошло") })
     }
 
     /** Двигатель: T1 = 8A (100 мс) — точное число кадров, чтобы адаптер не ждал ATST перед подтверждением. */

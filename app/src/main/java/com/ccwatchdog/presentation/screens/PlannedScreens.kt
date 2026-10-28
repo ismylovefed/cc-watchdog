@@ -141,6 +141,12 @@ private fun BehaviorPanel() {
             "Старт — едем быстрее 5 км/ч 10 с; стоп — стоим 5 минут. Ручную запись не останавливает.",
             b.autoRecord, app.behavior::setAutoRecord,
         )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        ToggleRow(
+            "Быстрое подтверждение TP2.0 (опыт)",
+            "Группы двигателя и коробки обновляются чаще. Если блок не принял подтверждение — само выключится до переподключения.",
+            b.fastAck, app.behavior::setFastAck,
+        )
     }
 }
 
