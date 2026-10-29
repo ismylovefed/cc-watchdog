@@ -11,7 +11,7 @@ data class VagModule(
     val name: String,
     val udsRequest: Int,
     val udsResponse: Int,
-    /** ABS, подушки — критические системы: только чтение, никаких записей (ТЗ §9). */
+    /** ABS, подушки — критические системы: никаких записей (ТЗ §9); стирание ошибок — кроме подушек (29.10.2026). */
     val critical: Boolean = false,
 ) {
     val label: String get() = "%02X %s".format(address, name)

@@ -7,13 +7,18 @@ import com.ccwatchdog.data.safeDb
 import com.ccwatchdog.BuildConfig
 import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.data.CapabilityEntity
+import com.ccwatchdog.data.OperationLog
 import com.ccwatchdog.data.VagModuleEntity
 import com.ccwatchdog.domain.SupportStatus
 import com.ccwatchdog.logging.ExchangeLog
 import com.ccwatchdog.obd.Phase
+import com.ccwatchdog.vag.ClearOutcome
+import com.ccwatchdog.vag.DtcClearAnswer
+import com.ccwatchdog.vag.DtcClearer
 import com.ccwatchdog.vag.ModuleScan
 import com.ccwatchdog.vag.ModuleScanner
 import com.ccwatchdog.vag.StoredDtc
+import com.ccwatchdog.vag.VagModule
 import com.ccwatchdog.vag.VagModules
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,7 +30,17 @@ import java.util.Date
 import java.util.Locale
 
 // TP2.0 через VIECAR работает с рецептом ELM (протокол B, сверено 24.10.2026) — по умолчанию включено.
-data class VagUi(val scanning: Boolean = false, val progress: String? = null, val error: String? = null, val readDtc: Boolean = true, val tp20: Boolean = true)
+data class VagUi(
+    val scanning: Boolean = false,
+    val progress: String? = null,
+    val error: String? = null,
+    val readDtc: Boolean = true,
+    val tp20: Boolean = true,
+    /** Адрес блока, у которого сейчас стираются ошибки. */
+    val clearing: Int? = null,
+    /** Итог последнего стирания по блокам — показывается на карточке. */
+    val clearNotes: Map<Int, String> = emptyMap(),
+)
 
 class VagViewModel(app: Application) : AndroidViewModel(app) {
     private val wa = app as WatchdogApp
@@ -81,6 +96,60 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Стирание ошибок блока — вызывается только из диалога с явным подтверждением. Без повторов.
+     * Ошибки «до» и «после» — в журнал операций (ТЗ §15), карточка блока — по перечитанным.
+     */
+    fun clearDtcs(address: Int) {
+        val s = _ui.value
+        if (s.scanning || s.clearing != null || wa.session.state.value.phase != Phase.READY) return
+        val m = VagModules.ALL.firstOrNull { it.address == address } ?: return
+        val entity = modules.value.firstOrNull { it.address == address } ?: return
+        if (!DtcClearer.allowed(address)) return
+        viewModelScope.launch {
+            _ui.value = _ui.value.copy(clearing = address, error = null)
+            val out = wa.liveData.exclusive { proto -> DtcClearer(proto, wa.exchangeLog).clear(m, uds = entity.protocol == "UDS") }
+            val note = when (out) {
+                null, ClearOutcome.Disconnected -> "связь потеряна — стёрто ли, неизвестно; перечитайте ошибки сканированием"
+                is ClearOutcome.NotSent -> "не стирали: ${out.reason}"
+                is ClearOutcome.Done -> {
+                    saveClear(m, entity, out)
+                    DtcClearer.answerText(out.answer) + ". " + when {
+                        out.after == null -> "Перечитать не удалось — состояние неизвестно."
+                        out.after.isEmpty() -> "После перечитывания ошибок нет."
+                        else -> "После перечитывания осталось ${out.after.size}: " + out.after.joinToString(", ") { StoredDtc.parse(address, it).code } +
+                            " — неисправность есть сейчас."
+                    }
+                }
+            }
+            wa.exchangeLog.info("стирание ошибок ${m.label}: $note")
+            _ui.value = _ui.value.copy(clearing = null, clearNotes = _ui.value.clearNotes + (address to note))
+        }
+    }
+
+    private suspend fun saveClear(m: VagModule, entity: VagModuleEntity, out: ClearOutcome.Done) {
+        val now = System.currentTimeMillis()
+        fun codes(l: List<String>?) = l?.let { it.joinToString(" ") { e -> StoredDtc.parse(m.address, e).code }.ifEmpty { "нет" } } ?: "перечитать не удалось"
+        wa.database.diagnostics().insertOperation(
+            OperationLog(
+                timestamp = now,
+                ecu = "${m.label} (${out.protocol})",
+                operation = "Стирание ошибок (${out.request})",
+                before = codes(out.before),
+                after = codes(out.after),
+                result = DtcClearer.answerText(out.answer),
+                error = (out.answer as? DtcClearAnswer.NoAnswer)?.reason,
+            ),
+        )
+        out.after?.let { dao.upsertModule(entity.copy(dtcs = it.joinToString(";"), checkedAt = now, lastOkAt = now)) }
+        val status = when (val a = out.answer) {
+            DtcClearAnswer.Ok -> SupportStatus.SUPPORTED
+            is DtcClearAnswer.Negative -> if (a.code == 0x11 || a.code == 0x12) SupportStatus.UNSUPPORTED else SupportStatus.UNVERIFIED
+            is DtcClearAnswer.NoAnswer -> SupportStatus.UNVERIFIED
+        }
+        dao.upsertCapability(CapabilityEntity("block.%02X.dtc_clear".format(m.address), m.label, status.name, "${out.request}: ${DtcClearer.answerText(out.answer)}", now))
+    }
+
     private suspend fun save(r: ModuleScan) {
         val prev = dao.module(r.module.address)
         val ok = r.status == SupportStatus.SUPPORTED
@@ -95,8 +164,7 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                 systemName = r.systemName,
                 identification = r.identification,
                 // UDS: «код FTB|статус»; TP2.0: «K:номер|статус» (номер VAG, расшифровка зависит от блока).
-                dtcs = if (r.dtcs == null && r.kwpDtcs == null) null
-                else (r.dtcs.orEmpty().map { "${it.display}|${it.status}" } + r.kwpDtcs.orEmpty().map { "K:${it.vag}|${it.status}" }).joinToString(";"),
+                dtcs = if (r.dtcs == null && r.kwpDtcs == null) null else StoredDtc.entries(r.dtcs, r.kwpDtcs).joinToString(";"),
                 notes = r.notes.joinToString("\n").ifEmpty { null },
                 checkedAt = r.checkedAtMillis,
                 lastOkAt = if (ok) r.checkedAtMillis else prev?.lastOkAt,
@@ -138,7 +206,7 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
     fun report(): Pair<String, String> {
         val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
         val text = buildString {
-            appendLine("CC Watchdog ${BuildConfig.VERSION_NAME} — блоки VAG (только чтение)")
+            appendLine("CC Watchdog ${BuildConfig.VERSION_NAME} — блоки VAG")
             appendLine("Адаптер: ${wa.session.state.value.device?.let { "${it.name} ${ExchangeLog.maskAddress(it.address)}" } ?: "—"}")
             appendLine("Адреса блоков — таблица сообщества, подтверждаются только ответом блока.")
             appendLine()
@@ -157,6 +225,7 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 m.notes?.lines()?.forEach { appendLine("  · $it") }
+                _ui.value.clearNotes[m.address]?.let { appendLine("  стирание ошибок: $it") }
                 appendLine("  проверено: ${fmt.format(Date(m.checkedAt))}")
             }
             appendLine()

@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -19,8 +22,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -36,6 +43,7 @@ import com.ccwatchdog.presentation.components.Panel
 import com.ccwatchdog.presentation.components.StatusChip
 import com.ccwatchdog.presentation.theme.GaugeFont
 import com.ccwatchdog.presentation.theme.LocalStatusColors
+import com.ccwatchdog.vag.DtcClearer
 import com.ccwatchdog.vag.StoredDtc
 import com.ccwatchdog.vag.VagModules
 import java.text.SimpleDateFormat
@@ -58,7 +66,7 @@ fun VagSection(ready: Boolean, onOpenConnection: () -> Unit, vm: VagViewModel = 
         Panel(Modifier.fillMaxWidth()) {
             Text("Сканирование блоков", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Только чтение: идентификация (UDS 22 F187/F189/F197) и ошибки (UDS 19 02). Для остальных — VW TP2.0: опознание (KWP 1A 9B) и ошибки (KWP 18). Стирания нет. " +
+                "Только чтение: идентификация (UDS 22 F187/F189/F197) и ошибки (UDS 19 02). Для остальных — VW TP2.0: опознание (KWP 1A 9B) и ошибки (KWP 18). Стирание — кнопкой на карточке блока, с подтверждением (кроме подушек). " +
                     "Адреса — из таблицы сообщества, подтверждаются только ответом. На время сканирования опрос приборов приостановлен.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -94,7 +102,15 @@ fun VagSection(ready: Boolean, onOpenConnection: () -> Unit, vm: VagViewModel = 
                 EmptyState(Icons.Outlined.Memory, "Блоки ещё не сканировались", "В списке %d блоков PQ46: ".format(VagModules.ALL.size) + VagModules.ALL.joinToString(", ") { "%02X".format(it.address) })
             }
         } else {
-            modules.forEach { ModuleCard(it) }
+            modules.forEach { m ->
+                ModuleCard(
+                    m,
+                    canClear = ready && !ui.scanning && ui.clearing == null,
+                    clearing = ui.clearing == m.address,
+                    clearNote = ui.clearNotes[m.address],
+                    onClear = { vm.clearDtcs(m.address) },
+                )
+            }
         }
 
         if (caps.isNotEmpty()) {
@@ -140,11 +156,23 @@ private fun capColor(s: String) = LocalStatusColors.current.let {
     }
 }
 
-/** Карточка блока: статус, идентификация, ошибки, замечания. */
+/**
+ * Карточка блока: статус, идентификация, ошибки, замечания; стирание ошибок — кнопкой с подтверждением
+ * (кроме подушек, [DtcClearer.EXCLUDED]). [clearNote] — итог последнего стирания.
+ */
 @Composable
-fun ModuleCard(m: VagModuleEntity) {
+fun ModuleCard(
+    m: VagModuleEntity,
+    canClear: Boolean = false,
+    clearing: Boolean = false,
+    clearNote: String? = null,
+    onClear: () -> Unit = {},
+) {
     val c = LocalStatusColors.current
     val critical = VagModules.ALL.firstOrNull { it.address == m.address }?.critical == true
+    val clearAllowed = DtcClearer.allowed(m.address)
+    var confirm by remember { mutableStateOf(false) }
+    if (confirm) ClearModuleDialog(m, critical, onDismiss = { confirm = false }, onConfirm = { confirm = false; onClear() })
     Panel(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("%02X".format(m.address), fontFamily = GaugeFont, style = MaterialTheme.typography.headlineSmall, color = c.live)
@@ -158,7 +186,13 @@ fun ModuleCard(m: VagModuleEntity) {
                 capColor(m.status),
             )
         }
-        if (critical) Text("Критическая система — только чтение.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (critical) {
+            Text(
+                if (clearAllowed) "Критическая система — только чтение и стирание ошибок." else "Критическая система — только чтение, стирание ошибок отключено.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         m.partNumber?.let { InfoLine("Номер детали", it) }
         m.swVersion?.let { InfoLine("Версия ПО", it) }
         m.systemName?.let { InfoLine("Система", it) }
@@ -184,10 +218,51 @@ fun ModuleCard(m: VagModuleEntity) {
             }
         }
         m.notes?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        clearNote?.let { Text("Стирание: $it", style = MaterialTheme.typography.bodyMedium, color = c.live) }
+        if (clearAllowed && !m.dtcs.isNullOrEmpty() && m.status == SupportStatus.SUPPORTED.name) {
+            OutlinedButton(onClick = { confirm = true }, enabled = canClear && !clearing, modifier = Modifier.heightIn(min = 56.dp)) {
+                Text(if (clearing) "Стирание…" else "Стереть ошибки…", color = if (canClear && !clearing) c.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Text(
             "Проверено ${fmt.format(Date(m.checkedAt))}" + (m.lastOkAt?.let { " · последний ответ ${fmt.format(Date(it))}" } ?: ""),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@Composable
+private fun ClearModuleDialog(m: VagModuleEntity, critical: Boolean, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    var understood by remember { mutableStateOf(false) }
+    val c = LocalStatusColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text("Стереть ошибки блока %02X?".format(m.address)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("${m.name}. Команда — только этому блоку (${if (m.protocol == "UDS") DtcClearer.UDS_REQUEST else DtcClearer.KWP_REQUEST}), один раз.")
+                Text("• Стирание не устраняет причину: если неисправность есть сейчас, ошибка сразу вернётся.")
+                Text("• Стираются коды, их статус и стоп-кадры. Адаптации, кодирование и обучение не затрагиваются.")
+                if (m.address == 0x01) Text("• Двигатель: сбросится готовность мониторов OBD до завершения ездовых циклов.")
+                if (critical) Text("• Критическая система: если лампа горела, после стирания проверьте, что она погасла.", color = c.error)
+                Text("• Зажигание включено, двигатель заглушён — иначе стирание не отправится.")
+                Text("• Перед стиранием ошибки читаются заново; «до» и «после» сохраняются в журнале операций (раздел «Ошибки OBD-II»).")
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { understood = !understood },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(understood, { understood = it }, colors = CheckboxDefaults.colors(checkedColor = c.error))
+                    Text("Понимаю последствия", style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = understood, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Стереть", color = if (understood) c.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Отмена") } },
+    )
 }
