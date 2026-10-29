@@ -164,6 +164,7 @@ class WatchdogApp : Application() {
 
     /** Мин/макс приборов двигателя (наддув, откаты) — с момента сброса. */
     val peaks by lazy { com.ccwatchdog.data.PeakTracker() }
+    val demo by lazy { com.ccwatchdog.data.DemoDrive(appScope, liveData, session) }
 
     val alerts by lazy {
         val readings = kotlinx.coroutines.flow.MutableStateFlow(liveData.state.value.readings)

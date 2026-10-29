@@ -14,8 +14,13 @@ data class VehicleInfo(
     /** Блоки по OBD 09 0A / 09 04: «двигатель: ECM-EngineControl · 8P0907115B» и т. п. */
     val ecus: List<String> = emptyList(),
     val updatedAt: Long? = null,
+    /** Силуэт, выбранный владельцем вручную (единственное, что вписывается руками — это картинка, не данные). */
+    val chosenModel: com.ccwatchdog.vehicle.CarModel? = null,
 ) {
     val decoded: VinDecoder.Info? get() = vin?.let(VinDecoder::decode)
+    /** Силуэт: выбор владельца → по VIN → Passat CC (машина, для которой сделано приложение). */
+    val model: com.ccwatchdog.vehicle.CarModel
+        get() = chosenModel ?: com.ccwatchdog.vehicle.CarModel.fromVin(vin) ?: com.ccwatchdog.vehicle.CarModel.PASSAT_CC
 }
 
 class VehicleStore(private val prefs: SharedPreferences, private val clock: () -> Long = System::currentTimeMillis) {
@@ -32,6 +37,8 @@ class VehicleStore(private val prefs: SharedPreferences, private val clock: () -
         save(_info.value.copy(gearbox = text, updatedAt = clock()))
     }
 
+    fun chooseModel(m: com.ccwatchdog.vehicle.CarModel?) = save(_info.value.copy(chosenModel = m))
+
     /** Результат OBD 09 при подключении. */
     fun apply(id: com.ccwatchdog.vehicle.ObdVehicleId) {
         id.vin?.let { setVin(it, "OBD 09 02") }
@@ -47,6 +54,7 @@ class VehicleStore(private val prefs: SharedPreferences, private val clock: () -
             .putString("vin", v.vin).putString("vin_source", v.vinSource)
             .putString("gearbox", v.gearbox).putString("ecus", v.ecus.joinToString("\n"))
             .putLong("updated", v.updatedAt ?: 0L)
+            .putString("body_model", v.chosenModel?.name)
             .apply()
     }
 
@@ -56,6 +64,7 @@ class VehicleStore(private val prefs: SharedPreferences, private val clock: () -
         gearbox = prefs.getString("gearbox", null),
         ecus = prefs.getString("ecus", null)?.split("\n")?.filter { it.isNotBlank() }.orEmpty(),
         updatedAt = prefs.getLong("updated", 0L).takeIf { it > 0 },
+        chosenModel = prefs.getString("body_model", null)?.let { n -> com.ccwatchdog.vehicle.CarModel.entries.firstOrNull { it.name == n } },
     )
 
     companion object {

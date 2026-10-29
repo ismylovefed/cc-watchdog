@@ -85,14 +85,24 @@ object Palettes {
     fun byId(id: String?) = ALL.firstOrNull { it.id == id } ?: AMBER
 }
 
-/** Выбор темы (prefs «behavior», ключ theme). */
+/** Стиль экрана «Панель» — как виды цифрового щитка VAG. */
+enum class CockpitStyle(val title: String) { CLASSIC("Классика"), PROGRESSIVE("Прогрессив"), SPORT("Спорт"), MINIMAL("Минимум") }
+
+/** Выбор темы и стиля панели (prefs «behavior», ключи theme, cockpit). */
 class ThemeStore(private val prefs: SharedPreferences) {
     private val _p = MutableStateFlow(Palettes.byId(prefs.getString("theme", null)))
     val palette: StateFlow<Palette> = _p
+    private val _c = MutableStateFlow(CockpitStyle.entries.firstOrNull { it.name == prefs.getString("cockpit", null) } ?: CockpitStyle.CLASSIC)
+    val cockpit: StateFlow<CockpitStyle> = _c
 
     fun set(p: Palette) {
         _p.value = p
         prefs.edit().putString("theme", p.id).apply()
+    }
+
+    fun setCockpit(s: CockpitStyle) {
+        _c.value = s
+        prefs.edit().putString("cockpit", s.name).apply()
     }
 }
 
