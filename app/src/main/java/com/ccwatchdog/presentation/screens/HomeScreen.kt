@@ -78,8 +78,18 @@ import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.data.VehicleInfo
 import com.ccwatchdog.obd.Phase
 import com.ccwatchdog.obd.SessionState
+import com.ccwatchdog.presentation.components.CarSilhouette
 import com.ccwatchdog.presentation.components.EmptyState
 import com.ccwatchdog.presentation.components.Panel
+import com.ccwatchdog.presentation.components.PanelShape
+import com.ccwatchdog.vehicle.CarModel
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import com.ccwatchdog.presentation.theme.GaugeFont
 import com.ccwatchdog.presentation.theme.LocalStatusColors
 import androidx.compose.ui.platform.LocalContext
@@ -89,33 +99,57 @@ fun HomeScreen(onOpenConnection: () -> Unit, conn: ConnectionViewModel = viewMod
     val app = LocalContext.current.applicationContext as WatchdogApp
     val vehicle by app.vehicle.info.collectAsStateWithLifecycle()
     val session by conn.session.collectAsStateWithLifecycle()
+    val demo by app.demo.on.collectAsStateWithLifecycle()
+    var picking by rememberSaveable { mutableStateOf(false) }
+    if (picking) ModelPicker(vehicle, onPick = { app.vehicle.chooseModel(it); picking = false }, onDismiss = { picking = false })
     BoxWithConstraints {
         val wide = maxWidth >= 720.dp
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (wide) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    VehicleHero(vehicle, session, Modifier.weight(1.5f))
-                    ConnectCard(conn, session, onOpenConnection, Modifier.weight(1f))
+                    VehicleHero(vehicle, session, demo, { picking = true }, Modifier.weight(1.5f))
+                    ConnectCard(conn, session, demo, app.demo::toggle, onOpenConnection, Modifier.weight(1f))
                 }
             } else {
-                VehicleHero(vehicle, session, Modifier.fillMaxWidth())
-                ConnectCard(conn, session, onOpenConnection, Modifier.fillMaxWidth())
+                VehicleHero(vehicle, session, demo, { picking = true }, Modifier.fillMaxWidth())
+                ConnectCard(conn, session, demo, app.demo::toggle, onOpenConnection, Modifier.fillMaxWidth())
             }
         }
     }
 }
 
-/** Автомобиль — только то, что прочитано из блоков (VIN, тип коробки). */
+/** Автомобиль — данные только из блоков (VIN, коробка); силуэт — по VIN или выбору владельца. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VehicleHero(v: VehicleInfo, s: SessionState, modifier: Modifier) {
+private fun VehicleHero(v: VehicleInfo, s: SessionState, demo: Boolean, onPickModel: () -> Unit, modifier: Modifier) {
     val c = LocalStatusColors.current
     val d = v.decoded
+    val model = v.model
     Panel(modifier) {
-        CarSilhouette(Modifier.fillMaxWidth().aspectRatio(4.2f).padding(horizontal = 8.dp), active = s.phase == Phase.READY)
+        CarSilhouette(
+            model,
+            active = s.phase == Phase.READY || demo,
+            modifier = Modifier.fillMaxWidth().aspectRatio(4.2f).padding(horizontal = 8.dp).clickable(onClickLabel = "Выбрать модель", onClick = onPickModel),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when {
+                    v.chosenModel != null || d != null -> model.title
+                    else -> "Автомобиль не определён"
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onPickModel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Модель") }
+        }
         Text(
-            if (d != null) listOfNotNull(d.make, d.model).joinToString(" ").ifEmpty { "Автомобиль" } else "Автомобиль не определён",
-            style = MaterialTheme.typography.headlineSmall,
+            "Платформа ${model.platform}" + when {
+                v.chosenModel != null -> " · выбрано вручную"
+                CarModel.fromVin(v.vin) != null -> " · по VIN" + (if (d?.model?.contains("/") == true) ", можно уточнить" else "")
+                else -> " · силуэт по умолчанию"
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (d == null) {
             Text(
@@ -138,6 +172,47 @@ private fun VehicleHero(v: VehicleInfo, s: SessionState, modifier: Modifier) {
     }
 }
 
+/** Выбор силуэта: модели по платформам, у каждой — свой образец. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelPicker(v: VehicleInfo, onPick: (CarModel?) -> Unit, onDismiss: () -> Unit) {
+    val c = LocalStatusColors.current
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Модель для силуэта", style = MaterialTheme.typography.titleLarge)
+            CarModel.fromVin(v.vin)?.let { auto ->
+                TextButton(onClick = { onPick(null) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Как по VIN: ${auto.title}") }
+            }
+            CarModel.entries.groupBy { it.platform }.toSortedMap(compareByDescending { it }).forEach { (platform, list) ->
+                Text(platform, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                BoxWithConstraints {
+                    val cols = if (maxWidth > 700.dp) 4 else if (maxWidth > 420.dp) 3 else 2
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        list.chunked(cols).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { m ->
+                                    val sel = m == v.model
+                                    Column(
+                                        Modifier.weight(1f).clip(PanelShape)
+                                            .background(if (sel) c.live.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                            .then(if (sel) Modifier.border(2.dp, c.live, PanelShape) else Modifier)
+                                            .clickable { onPick(m) }.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        CarSilhouette(m, active = sel, modifier = Modifier.fillMaxWidth().aspectRatio(3.6f), animate = false)
+                                        Text(m.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, minLines = 2)
+                                    }
+                                }
+                                repeat(cols - row.size) { androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Tag(text: String) {
     Text(
@@ -153,7 +228,7 @@ private fun Tag(text: String) {
 
 /** Подключение одной кнопкой к запомненному адаптеру; состояние — цветом и подписью. */
 @Composable
-private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, onOpenConnection: () -> Unit, modifier: Modifier) {
+private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, demo: Boolean, onDemo: () -> Unit, onOpenConnection: () -> Unit, modifier: Modifier) {
     val c = LocalStatusColors.current
     val remembered by conn.rememberedDevice.collectAsStateWithLifecycle()
     val busy = s.phase == Phase.CONNECTING || s.phase == Phase.INITIALIZING
@@ -252,102 +327,13 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, onOpenConnec
                 s.phase == Phase.FAILED -> s.lastError?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = c.error, textAlign = TextAlign.Center, maxLines = 2) }
                 else -> Unit
             }
-            TextButton(onClick = onOpenConnection, modifier = Modifier.heightIn(min = 48.dp)) { Text("Другой адаптер и настройки связи") }
-        }
-    }
-}
-
-/**
- * Силуэт четырёхдверного купе (линия как у Passat CC), рисуется линией по сетке 200×56; перед — слева.
- * Подключение — главный момент главной: от фары по контуру бежит свет подсветки, затем загораются фара и фонарь.
- * Связь пропала — подсветка гаснет.
- */
-@Composable
-private fun CarSilhouette(modifier: Modifier, active: Boolean) {
-    val c = LocalStatusColors.current
-    val base = MaterialTheme.colorScheme.onSurfaceVariant
-    val lit = remember { Animatable(if (active) 1f else 0f) }
-    val glow = remember { Animatable(if (active) 1f else 0f) }
-    LaunchedEffect(active) {
-        if (active) {
-            lit.snapTo(0f)
-            lit.animateTo(1f, tween(1100, easing = Motion.Arrive))
-            glow.animateTo(1f, tween(Motion.VIEW, easing = Motion.Standard))
-        } else {
-            glow.animateTo(0f, tween(Motion.STATE, easing = Motion.Exit))
-            lit.animateTo(0f, tween(Motion.VIEW, easing = Motion.Exit))
-        }
-    }
-    val live = c.live
-    val tail = c.error
-    val measure = remember { PathMeasure() }
-    val segment = remember { Path() }
-    Canvas(modifier) {
-        val sx = size.width / 200f
-        val sy = size.height / 56f
-        val k = minOf(sx, sy)
-        val dx = (size.width - 200f * k) / 2f
-        val body = Path().apply {
-            moveTo(6f, 44f)
-            lineTo(6f, 37f)
-            quadraticTo(8f, 31f, 22f, 29f)
-            lineTo(58f, 25f)
-            quadraticTo(78f, 10f, 102f, 8f)
-            lineTo(126f, 8f)
-            quadraticTo(150f, 10f, 172f, 24f)
-            lineTo(190f, 27f)
-            quadraticTo(196f, 29f, 196f, 36f)
-            lineTo(196f, 44f)
-            lineTo(176f, 44f)
-            arcTo(androidx.compose.ui.geometry.Rect(146f, 30f, 174f, 58f), 0f, -180f, false)
-            lineTo(60f, 44f)
-            arcTo(androidx.compose.ui.geometry.Rect(30f, 30f, 58f, 58f), 0f, -180f, false)
-            close()
-        }
-        val windows = Path().apply {
-            moveTo(66f, 25f)
-            quadraticTo(82f, 14f, 102f, 12f)
-            lineTo(124f, 12f)
-            quadraticTo(142f, 14f, 158f, 24f)
-            close()
-            moveTo(110f, 12f)
-            lineTo(108f, 25f)
-        }
-        val p = lit.value
-        val g = glow.value
-        val main = Stroke(2.2.dp.toPx() / k, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val thin = Stroke(1.6.dp.toPx() / k, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        scale(k, k, pivot = Offset.Zero) {
-            translate(dx / k, 0f) {
-                // Луч фары вперёд (влево) и отсвет на дороге.
-                if (g > 0f) {
-                    drawRect(
-                        Brush.horizontalGradient(listOf(Color.Transparent, live.copy(alpha = 0.22f * g)), -dx / k, 8f),
-                        topLeft = Offset(-dx / k, 30f), size = Size(dx / k + 8f, 10f),
-                    )
-                    drawOval(Brush.radialGradient(listOf(live.copy(alpha = 0.16f * g), Color.Transparent), Offset(100f, 56f), 90f), Offset(10f, 50f), Size(180f, 10f))
+            if (!ready && !busy) {
+                OutlinedButton(onClick = onDemo, modifier = Modifier.heightIn(min = 56.dp)) {
+                    Text(if (demo) "Выключить демо" else "Демо без машины")
                 }
-                drawPath(body, Brush.verticalGradient(listOf(lerp(base, live, p).copy(alpha = 0.06f + 0.06f * p), Color.Transparent), 0f, 44f))
-                drawPath(body, base.copy(alpha = 1f - 0.55f * p), style = main)
-                drawPath(windows, lerp(base, live, p).copy(alpha = 0.7f), style = thin)
-                for (x in listOf(44f, 160f)) {
-                    drawCircle(lerp(base, live, p), radius = 11f, center = Offset(x, 44f), style = Stroke(2.2.dp.toPx() / k))
-                    drawCircle(lerp(base, live, p).copy(alpha = 0.5f), radius = 4f, center = Offset(x, 44f))
-                }
-                // Свет бежит по контуру от фары.
-                if (p > 0f) {
-                    measure.setPath(body, false)
-                    segment.reset()
-                    measure.getSegment(0f, measure.length * p, segment, true)
-                    drawPath(segment, live.copy(alpha = 0.25f), style = Stroke(6.dp.toPx() / k, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                    drawPath(segment, live, style = main)
-                }
-                if (g > 0f) {
-                    drawCircle(Brush.radialGradient(listOf(live.copy(alpha = 0.9f * g), Color.Transparent), Offset(8f, 33f), 9f), radius = 9f, center = Offset(8f, 33f))
-                    drawCircle(Brush.radialGradient(listOf(tail.copy(alpha = 0.8f * g), Color.Transparent), Offset(194f, 30f), 6f), radius = 6f, center = Offset(194f, 30f))
-                }
-                drawLine(lerp(base, live, p).copy(alpha = 0.35f), Offset(0f, 55.5f), Offset(200f, 55.5f), strokeWidth = 1.dp.toPx() / k)
+                if (demo) Text("Данные демо — расчёт, не машина. В запись не попадают.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
+            TextButton(onClick = onOpenConnection, modifier = Modifier.heightIn(min = 48.dp)) { Text("Другой адаптер и настройки связи") }
         }
     }
 }

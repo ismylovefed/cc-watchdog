@@ -23,6 +23,8 @@ import com.ccwatchdog.obd.protocol.Reading
 import com.ccwatchdog.obd.protocol.ReadingStatus
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.unit.dp
 import org.junit.Rule
 import org.junit.Test
@@ -111,6 +113,63 @@ class ScreenshotTest {
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesDsg() = shoot("teyes_dsg", WindowWidthSizeClass.Expanded, Destination.Dsg)
+
+    /** «Панель» во всех стилях на демо-данных (секунда 30 круга: разгон в D). */
+    private fun shootCockpit(name: String, style: com.ccwatchdog.presentation.theme.CockpitStyle, palette: com.ccwatchdog.presentation.theme.Palette = com.ccwatchdog.presentation.theme.Palettes.AMBER) {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<com.ccwatchdog.WatchdogApp>()
+        app.theme.setCockpit(style)
+        val now = 1_000_000L
+        val live = com.ccwatchdog.data.demoLive(30.0, now)
+        rule.setContent {
+            WatchdogTheme(palette) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                    com.ccwatchdog.presentation.screens.CockpitView(live, now)
+                }
+            }
+        }
+        save(name)
+    }
+
+    @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
+    fun cockpitClassic() = shootCockpit("cockpit_classic", com.ccwatchdog.presentation.theme.CockpitStyle.CLASSIC)
+
+    @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
+    fun cockpitProgressive() = shootCockpit("cockpit_progressive", com.ccwatchdog.presentation.theme.CockpitStyle.PROGRESSIVE, com.ccwatchdog.presentation.theme.Palettes.VW)
+
+    @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
+    fun cockpitSport() = shootCockpit("cockpit_sport", com.ccwatchdog.presentation.theme.CockpitStyle.SPORT, com.ccwatchdog.presentation.theme.Palettes.AUDI)
+
+    @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
+    fun cockpitMinimal() = shootCockpit("cockpit_minimal", com.ccwatchdog.presentation.theme.CockpitStyle.MINIMAL, com.ccwatchdog.presentation.theme.Palettes.SKODA)
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun phoneCockpitClassic() = shootCockpit("phone_cockpit_classic", com.ccwatchdog.presentation.theme.CockpitStyle.CLASSIC)
+
+    /** Все силуэты на одном листе — проверка пропорций. */
+    @Test @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
+    fun silhouettes() {
+        rule.setContent {
+            WatchdogTheme {
+                androidx.compose.foundation.layout.Column(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                ) {
+                    com.ccwatchdog.vehicle.CarModel.entries.chunked(3).forEach { row ->
+                        androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)) {
+                            row.forEach { m ->
+                                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                                    com.ccwatchdog.presentation.components.CarSilhouette(m, active = m == com.ccwatchdog.vehicle.CarModel.PASSAT_CC,
+                                        modifier = Modifier.fillMaxWidth().aspectRatio(4.2f), animate = false)
+                                    androidx.compose.material3.Text(m.title, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        save("silhouettes")
+    }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun phoneSettings() = shoot("phone_settings", WindowWidthSizeClass.Compact, Destination.Settings)

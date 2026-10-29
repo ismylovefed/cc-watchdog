@@ -91,6 +91,8 @@ fun AppScaffold(widthClass: WindowWidthSizeClass, initial: Destination = Destina
     val app = LocalContext.current.applicationContext as WatchdogApp
     val phase = app.session.state.collectAsStateWithLifecycle().value.phase
     LaunchedEffect(phase) { if (phase == com.ccwatchdog.obd.Phase.READY) Ignition.wake() }
+    val demoOn = app.demo.on.collectAsStateWithLifecycle().value
+    LaunchedEffect(demoOn) { if (demoOn) Ignition.wake() }
     BackHandler(enabled = current != Destination.Home) { current = Destination.Home }
     val navigate: (Destination) -> Unit = { current = it }
 
@@ -212,6 +214,9 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
             )
             val app = LocalContext.current.applicationContext as WatchdogApp
             val session by app.session.state.collectAsStateWithLifecycle()
+            val demo by app.demo.on.collectAsStateWithLifecycle()
+            // Демо всегда помечено: значения на экранах — расчёт, не машина.
+            if (demo) com.ccwatchdog.presentation.components.StatusChip("ДЕМО", com.ccwatchdog.presentation.theme.LocalStatusColors.current.unverified, Modifier.padding(end = 8.dp))
             PhaseChip(session.phase, compact)
         }
         // Смена раздела: новый поднимается на 3 % высоты с проявлением, старый быстро гаснет (Material fade-through).

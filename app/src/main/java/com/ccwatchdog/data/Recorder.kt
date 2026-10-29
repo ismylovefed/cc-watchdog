@@ -72,7 +72,8 @@ class Recorder(
                 val ch = Channel<TelemetrySample>(Channel.UNLIMITED)
                 buffer = ch
                 _state.value = RecorderState(active = true, sessionId = id, startedAtMillis = now)
-                collector = scope.launch { engine.samples.collect { ch.trySend(it.toSample(id)) } }
+                // Демо-значения в запись не попадают никогда.
+                collector = scope.launch { engine.samples.collect { if (it.raw != DemoDrive.RAW) ch.trySend(it.toSample(id)) } }
                 writer = scope.launch {
                     while (true) {
                         delay(flushMs)

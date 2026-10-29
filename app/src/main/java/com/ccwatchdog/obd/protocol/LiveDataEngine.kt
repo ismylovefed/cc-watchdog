@@ -297,6 +297,14 @@ class LiveDataEngine(
         _samples.tryEmit(r)
     }
 
+    /** Убрать значения с данным [raw] (источник «DEMO» после выключения демо-режима) вместе с их историей. */
+    fun dropByRaw(raw: String) {
+        _state.update { st ->
+            val gone = st.readings.filterValues { it.raw == raw }.keys
+            st.copy(readings = st.readings - gone, history = st.history - gone)
+        }
+    }
+
     private fun failed(prev: Reading?, pid: Int, ecu: String, status: ReadingStatus, now: Long, raw: String?) =
         Reading(pid, prev?.value, prev?.valueAtMillis, status, now, raw, ecu)
 

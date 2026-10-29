@@ -119,14 +119,18 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
             delay(500)
         }
     }
-    val pager = rememberPagerState { pages.size }
+    val demo by app.demo.on.collectAsStateWithLifecycle()
+    // Вкладка 0 — «Панель» (основные данные как на щитке), дальше — экраны пользователя.
+    val pager = rememberPagerState { pages.size + 1 }
     val scope = rememberCoroutineScope()
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
-    val idx = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-    val page = pages.getOrNull(idx)
+    val idx = pager.currentPage.coerceIn(0, pages.size)
+    val page = pages.getOrNull(idx - 1)
 
-    // Опрашивается только видимый экран: один блок — напрямую, смешанный — все блоки.
-    LaunchedEffect(page) { engine.setTarget(page?.target()) }
+    // Опрашивается только видимый экран: один блок — напрямую, смешанный — все блоки; «Панель» — двигатель по OBD.
+    LaunchedEffect(page, idx) {
+        engine.setTarget(if (idx == 0) com.ccwatchdog.obd.protocol.PollTarget("7E8", CockpitData.OBD_KEYS) else page?.target())
+    }
     // Ушли с «Приборов» — цель снимается: канал TP2.0 (экраны групп) закрывается, адаптер свободен.
     DisposableEffect(Unit) { onDispose { engine.setTarget(null) } }
 
@@ -142,10 +146,18 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
             divider = {},
             modifier = Modifier.weight(1f),
         ) {
+            Tab(
+                selected = idx == 0,
+                onClick = { scope.launch { pager.animateScrollToPage(0) } },
+                text = { Text("Панель", style = MaterialTheme.typography.titleMedium) },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.heightIn(min = 56.dp),
+            )
             pages.forEachIndexed { i, p ->
                 Tab(
-                    selected = i == idx,
-                    onClick = { scope.launch { pager.animateScrollToPage(i) } },
+                    selected = i + 1 == idx,
+                    onClick = { scope.launch { pager.animateScrollToPage(i + 1) } },
                     text = { Text(p.title, style = MaterialTheme.typography.titleMedium) },
                     selectedContentColor = MaterialTheme.colorScheme.primary,
                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -158,7 +170,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
                     val d = live.discovery
                     val p = store.add("Экран ${pages.size + 1}", d.primaryEcu ?: "7E8", emptyList())
                     editId = p.id
-                    scope.launch { pager.animateScrollToPage(pages.size) }
+                    scope.launch { pager.animateScrollToPage(pages.size + 1) }
                 },
                 icon = { Icon(Icons.Outlined.Add, contentDescription = "Добавить экран") },
                 unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -183,17 +195,23 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    if (live.readings.isEmpty()) "Нет связи с автомобилем" else "Связь потеряна — значения устарели",
+                    when {
+                        demo -> "Демо-режим: поездка по кругу, значения — расчёт, не машина"
+                        live.readings.isEmpty() -> "Нет связи с автомобилем"
+                        else -> "Связь потеряна — значения устарели"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (demo) LocalStatusColors.current.unverified else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onOpenConnection, modifier = Modifier.heightIn(min = 56.dp)) { Text("Подключить") }
+                TextButton(onClick = app.demo::toggle, modifier = Modifier.heightIn(min = 56.dp)) { Text(if (demo) "Выключить демо" else "Демо") }
+                if (!demo) TextButton(onClick = onOpenConnection, modifier = Modifier.heightIn(min = 56.dp)) { Text("Подключить") }
             }
         }
 
-        HorizontalPager(pager, Modifier.weight(1f), key = { pages.getOrNull(it)?.id ?: it }) { i ->
-            pages.getOrNull(i)?.let { p ->
+        HorizontalPager(pager, Modifier.weight(1f), key = { if (it == 0) "cockpit" else pages.getOrNull(it - 1)?.id ?: it }) { i ->
+            if (i == 0) CockpitView(live, now)
+            pages.getOrNull(i - 1)?.let { p ->
                 DashboardPageView(p, live, now, peaks, onReorder = { order -> store.update(p.copy(gauges = order + p.gauges.filterNot { it in order })) }) { editId = p.id }
             }
         }
