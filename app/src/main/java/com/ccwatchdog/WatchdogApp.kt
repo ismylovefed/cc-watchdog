@@ -61,6 +61,7 @@ class WatchdogApp : Application() {
     }
 
     val behavior by lazy { com.ccwatchdog.data.BehaviorStore(getSharedPreferences("behavior", Context.MODE_PRIVATE)) }
+    val theme by lazy { com.ccwatchdog.presentation.theme.ThemeStore(getSharedPreferences("behavior", Context.MODE_PRIVATE)) }
 
     /** Автоподключение при открытии приложения: к последнему адаптеру, если связи ещё нет. */
     fun autoConnect() {

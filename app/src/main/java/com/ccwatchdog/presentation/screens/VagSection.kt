@@ -43,6 +43,10 @@ import com.ccwatchdog.presentation.components.Panel
 import com.ccwatchdog.presentation.components.StatusChip
 import com.ccwatchdog.presentation.theme.GaugeFont
 import com.ccwatchdog.presentation.theme.LocalStatusColors
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import com.ccwatchdog.presentation.theme.Motion
+import com.ccwatchdog.presentation.theme.riseIn
 import com.ccwatchdog.vag.DtcClearer
 import com.ccwatchdog.vag.StoredDtc
 import com.ccwatchdog.vag.VagModules
@@ -102,9 +106,10 @@ fun VagSection(ready: Boolean, onOpenConnection: () -> Unit, vm: VagViewModel = 
                 EmptyState(Icons.Outlined.Memory, "Блоки ещё не сканировались", "В списке %d блоков PQ46: ".format(VagModules.ALL.size) + VagModules.ALL.joinToString(", ") { "%02X".format(it.address) })
             }
         } else {
-            modules.forEach { m ->
+            modules.forEachIndexed { i, m ->
                 ModuleCard(
                     m,
+                    modifier = Modifier.riseIn(i),
                     canClear = ready && !ui.scanning && ui.clearing == null,
                     clearing = ui.clearing == m.address,
                     clearNote = ui.clearNotes[m.address],
@@ -163,6 +168,7 @@ private fun capColor(s: String) = LocalStatusColors.current.let {
 @Composable
 fun ModuleCard(
     m: VagModuleEntity,
+    modifier: Modifier = Modifier,
     canClear: Boolean = false,
     clearing: Boolean = false,
     clearNote: String? = null,
@@ -173,7 +179,7 @@ fun ModuleCard(
     val clearAllowed = DtcClearer.allowed(m.address)
     var confirm by remember { mutableStateOf(false) }
     if (confirm) ClearModuleDialog(m, critical, onDismiss = { confirm = false }, onConfirm = { confirm = false; onClear() })
-    Panel(Modifier.fillMaxWidth()) {
+    Panel(modifier.fillMaxWidth().animateContentSize(tween(Motion.STATE, easing = Motion.Standard))) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("%02X".format(m.address), fontFamily = GaugeFont, style = MaterialTheme.typography.headlineSmall, color = c.live)
             Text(m.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))

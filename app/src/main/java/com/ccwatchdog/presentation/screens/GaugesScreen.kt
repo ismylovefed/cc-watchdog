@@ -302,6 +302,7 @@ fun DashboardPageView(
                 val key = ReadKey(g.ecu, g.pid)
                 val dragging = gaugeKey(g) == dragKey
                 GaugeTile(
+                    sweepKey = "${page.id}:${gaugeKey(g)}",
                     def = Pids.all.getValue(g.pid),
                     style = g.style,
                     r = live.readings[key],

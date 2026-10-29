@@ -1,5 +1,19 @@
 package com.ccwatchdog.presentation.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
+import com.ccwatchdog.presentation.theme.Motion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,11 +60,24 @@ fun AlertBanner() {
     val active by app.alerts.active.collectAsStateWithLifecycle()
     val cfg by app.alertStore.config.collectAsStateWithLifecycle()
     val c = LocalStatusColors.current
-    if (active.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        active.forEach { a ->
+    // Сохраняем последнее содержимое, чтобы плашка уезжала с текстом, а не пустой.
+    val shown = remember { mutableStateMapOf<AlertKind, com.ccwatchdog.data.ActiveAlert>() }
+    active.forEach { shown[it.kind] = it }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        shown.values.sortedBy { it.kind.ordinal }.forEach { a ->
+            val visible = active.any { it.kind == a.kind }
+            // Плашка выезжает сверху и раскрывается; значок один раз «вздрагивает» — внимание без мигания.
+            AnimatedVisibility(
+                visible,
+                enter = expandVertically(tween(Motion.VIEW, easing = Motion.Arrive), expandFrom = Alignment.Top) +
+                    slideInVertically(tween(Motion.VIEW, easing = Motion.Arrive)) { -it / 2 } + fadeIn(tween(Motion.STATE)),
+                exit = shrinkVertically(tween(Motion.STATE, easing = Motion.Exit)) + fadeOut(tween(Motion.FEEDBACK)),
+            ) {
+            val pop = remember { Animatable(0.6f) }
+            LaunchedEffect(Unit) { pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 500f)) }
             Row(
                 Modifier
+                    .padding(bottom = 8.dp)
                     .fillMaxWidth()
                     .clip(PanelShape)
                     .background(c.error.copy(alpha = 0.18f))
@@ -59,7 +86,7 @@ fun AlertBanner() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Icon(Icons.Outlined.Warning, contentDescription = null, tint = c.error, modifier = Modifier.size(32.dp))
+                Icon(Icons.Outlined.Warning, contentDescription = null, tint = c.error, modifier = Modifier.size(32.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value })
                 Column(Modifier.weight(1f)) {
                     Text(a.kind.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     val where = a.detail?.let { ", $it" } ?: ""
@@ -72,6 +99,7 @@ fun AlertBanner() {
                     )
                 }
                 FilledTonalButton(onClick = { app.alerts.acknowledge(a.kind) }, modifier = Modifier.heightIn(min = 56.dp)) { Text("Понятно") }
+            }
             }
         }
     }
