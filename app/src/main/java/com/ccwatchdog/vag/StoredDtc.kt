@@ -17,5 +17,9 @@ data class StoredDtc(val code: String, val description: DtcDescriptions.Entry?, 
             }
             return StoredDtc(head, DtcDescriptions.lookup(head.substringBefore(" ")), UdsDtc(head, 0, status).statusText)
         }
+
+        /** Записи для хранения: UDS — «код FTB|статус», TP2.0 — «K:номер|статус». */
+        fun entries(uds: List<UdsDtc>?, kwp: List<KwpDtc>?): List<String> =
+            uds.orEmpty().map { "${it.display}|${it.status}" } + kwp.orEmpty().map { "K:${it.vag}|${it.status}" }
     }
 }

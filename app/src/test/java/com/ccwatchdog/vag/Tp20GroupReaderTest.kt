@@ -355,7 +355,7 @@ class Tp20GroupReaderTest {
         assertTrue(Tp20GroupReader.allowed(listOf(0x21, 0x61)))
         assertTrue(Tp20GroupReader.allowed(listOf(0x10, 0x89)))
         // Запись, адаптация, базовая установка, программирование, стирание ошибок — запрещены.
-        listOf(listOf(0x2E, 0x01), listOf(0x3B, 0x01), listOf(0x31, 0x01), listOf(0x10, 0x85), listOf(0x14, 0xFF, 0x00), listOf(0x21, 0), listOf(0x21))
+        listOf(listOf(0x2E, 0x01), listOf(0x3B, 0x01), listOf(0x31, 0x01), listOf(0x10, 0x85), listOf(0x14, 0xFF, 0xFF), listOf(0x21, 0), listOf(0x21))
             .forEach { assertFalse("$it", Tp20GroupReader.allowed(it)) }
         assertEquals(setOf(0x01, 0x02), Tp20GroupReader.ALLOWED_MODULES)
         // Блок не из согласованного списка — канал не открывается вовсе.

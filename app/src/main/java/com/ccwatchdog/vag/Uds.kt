@@ -38,7 +38,8 @@ object UdsDid {
 /**
  * UDS (ISO 14229) поверх ISO-TP через ELM327: физический запрос на [VagModule.udsRequest],
  * приём только с [VagModule.udsResponse] (ATCRA), управление потоком на тот же ID (ATFCSH/ATFCSD/ATFCSM1).
- * Только сервисы 22 (чтение DID) и 19 (чтение DTC). Сессия не меняется, доступ не запрашивается.
+ * Сервисы 22 (чтение DID), 19 (чтение DTC) и 14 (стирание DTC — только через [DtcClearer]).
+ * Сессия не меняется, доступ не запрашивается.
  */
 class UdsClient(private val proto: AdapterProtocol) {
 
@@ -68,6 +69,12 @@ class UdsClient(private val proto: AdapterProtocol) {
         if (r is UdsResult.Negative && r.nrc == 0x31) r = request("190208", 0x59)
         return r to ((r as? UdsResult.Ok)?.let { parseDtcs(it.payload) }.orEmpty())
     }
+
+    /**
+     * Стирание всех ошибок 14 FF FF FF (ISO 14229-1, группа «все»). Только из [DtcClearer]: подтверждение
+     * пользователя, ошибки «до» прочитаны, двигатель заглушен (согласие владельца 29.10.2026). Без повторов.
+     */
+    suspend fun clearDtcs(): UdsResult = request("14FFFFFF", 0x54)
 
     private suspend fun request(cmd: String, positive: Int): UdsResult {
         // Больше ожидания адаптера (ATSTFF ≈ 1 с), иначе поздний ответ съедет на следующую команду.

@@ -71,9 +71,10 @@ class DtcAndCodingTest {
         assertNull(com.ccwatchdog.obd.protocol.DtcDescriptions.describe("P9999"))
     }
 
-    @Test fun onlyReadDtcIsAllowedNotClear() {
+    @Test fun readAndClearAllDtcAllowedOnly() {
         assertTrue(Tp20GroupReader.allowed(Tp20GroupReader.READ_DTC))
-        assertFalse(Tp20GroupReader.allowed(listOf(0x14, 0xFF, 0x00))) // стирание
+        assertTrue(Tp20GroupReader.allowed(listOf(0x14, 0xFF, 0x00))) // стирание всех — разрешено 29.10.2026
+        assertFalse(Tp20GroupReader.allowed(listOf(0x14, 0x01, 0x00))) // выборочное — нет
         assertTrue(Tp20GroupReader.allowed(listOf(0x18, 0x00, 0xFF, 0x00))) // разрешён 26.10.2026
         assertFalse(Tp20GroupReader.allowed(listOf(0x18, 0xFF, 0xFF, 0x00)))
     }

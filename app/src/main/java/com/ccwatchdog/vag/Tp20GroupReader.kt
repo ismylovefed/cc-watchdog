@@ -16,9 +16,10 @@ import kotlinx.coroutines.withContext
  *    не дожидаясь тайм-аута (тайминги TP2.0 ~100 мс).
  *
  * Разрешено владельцем 24.10.2026: только блоки 01 и 02, только чтение групп `21 xx`, без записи и адаптаций.
- * 27.10.2026: чтение ошибок (без стирания) — у всех блоков списка [VagModules.ALL].
- * Кроме `21 xx` отправляется лишь `10 89` (стандартная диагностическая сессия) — один раз и только если блок
- * отказал в чтении группы. Любой другой KWP-запрос отклоняется до отправки ([allowed]).
+ * 27.10.2026: чтение ошибок — у всех блоков списка [VagModules.ALL]; 29.10.2026: стирание ошибок `14 FF 00` —
+ * у всех, кроме подушек, только по кнопке с подтверждением ([DtcClearer]).
+ * Кроме этого отправляется лишь `10 89` (стандартная диагностическая сессия) — один раз и только если блок
+ * отказал. Любой другой KWP-запрос отклоняется до отправки ([allowed]).
  */
 class Tp20GroupReader(
     private val proto: AdapterProtocol,
@@ -209,6 +210,41 @@ class Tp20GroupReader(
         return last
     }
 
+    /**
+     * Стирание ошибок KWP 14 FF 00 (ClearDiagnosticInformation, группа FF00 — все ошибки; ISO 14230-3).
+     * Согласие владельца 29.10.2026: все блоки списка, кроме подушек (15). Один запрос, без повторов; при отказе —
+     * один раз стандартная сессия 10 89 и ещё запрос (как у чтения). Адаптации и кодирование не затрагиваются.
+     */
+    suspend fun clearDtcs(): DtcClearAnswer {
+        check(address in CLEAR_MODULES) { "стирание ошибок блока %02X не разрешено".format(address) }
+        keepAlive()
+        var r = clearOnce()
+        if (r is DtcClearAnswer.Negative && !sessionTried) {
+            sessionTried = true
+            val s = request(listOf(0x10, 0x89))
+            trace += "сессия 10 89 перед повтором стирания: " + (s?.joinToString(" ") { "%02X".format(it) } ?: "нет ответа")
+            if (s != null && s.firstOrNull() == 0x50) r = clearOnce()
+        }
+        trace += "стирание 14 FF 00: " + when (r) {
+            DtcClearAnswer.Ok -> "подтверждено (54)"
+            is DtcClearAnswer.Negative -> "отказ %02X".format(r.code)
+            is DtcClearAnswer.NoAnswer -> r.reason
+        }
+        return r
+    }
+
+    private suspend fun clearOnce(): DtcClearAnswer {
+        val msg = request(CLEAR_DTC)
+        return when {
+            broken -> DtcClearAnswer.NoAnswer("ответ пришёл не целиком")
+            lostFrame -> DtcClearAnswer.NoAnswer("кадр ответа потерян (помехи связи)")
+            msg == null || msg.isEmpty() -> DtcClearAnswer.NoAnswer("нет ответа")
+            msg[0] == 0x54 -> DtcClearAnswer.Ok
+            msg[0] == 0x7F && msg.size >= 3 -> DtcClearAnswer.Negative(msg[2])
+            else -> DtcClearAnswer.NoAnswer("неожиданный ответ: " + msg.joinToString(" ") { "%02X".format(it) })
+        }
+    }
+
     /** Опознание блока KWP 1A 9B (номер детали, название) — как при сканировании блоков. */
     suspend fun identify(): String? {
         keepAlive()
@@ -396,9 +432,15 @@ class Tp20GroupReader(
         /** Опознание блока: KWP 1A 9B (чтение идентификации). */
         val IDENTIFY = listOf(0x1A, 0x9B)
 
-        /** Только чтение: группы, ошибки, опознание и стандартная сессия. Стирание (14), запись, адаптации — нет. */
+        /** Стирание всех ошибок: KWP 14 FF 00 — только из [clearDtcs] (блоки [CLEAR_MODULES]). */
+        val CLEAR_DTC = listOf(0x14, 0xFF, 0x00)
+
+        /** Стирание ошибок — согласие владельца 29.10.2026: все блоки списка, кроме [DtcClearer.EXCLUDED] (подушки). */
+        val CLEAR_MODULES: Set<Int> get() = DTC_MODULES - DtcClearer.EXCLUDED
+
+        /** Группы, ошибки (чтение и стирание всех), опознание и стандартная сессия. Запись, адаптации — нет. */
         fun allowed(kwp: List<Int>) =
-            (kwp.size == 2 && kwp[0] == 0x21 && kwp[1] in 1..255) || kwp == listOf(0x10, 0x89) || kwp in DTC_REQUESTS || kwp == IDENTIFY
+            (kwp.size == 2 && kwp[0] == 0x21 && kwp[1] in 1..255) || kwp == listOf(0x10, 0x89) || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == CLEAR_DTC
 
         /** Последний кадр сообщения (ждёт подтверждения): `1s LL LL KWP…`. */
         fun dataFrame(seq: Int, kwp: List<Int>) =
