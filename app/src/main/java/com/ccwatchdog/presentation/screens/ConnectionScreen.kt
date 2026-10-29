@@ -379,7 +379,7 @@ fun PhaseChip(phase: Phase, compact: Boolean = false) {
         Phase.NO_ECU -> (if (compact) "Нет ответа ЭБУ" else "Адаптер на связи, ЭБУ молчит") to c.live
         Phase.FAILED -> (if (compact) "Ошибка связи" else "Ошибка подключения") to c.error
     }
-    StatusChip(text, color)
+    StatusChip(text, color, pulse = phase == Phase.CONNECTING || phase == Phase.INITIALIZING)
 }
 
 @Composable

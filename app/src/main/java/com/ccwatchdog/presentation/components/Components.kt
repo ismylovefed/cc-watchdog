@@ -1,5 +1,15 @@
 package com.ccwatchdog.presentation.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
+import com.ccwatchdog.presentation.theme.Motion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,19 +37,27 @@ import com.ccwatchdog.presentation.theme.LocalStatusColors
 
 val PanelShape = RoundedCornerShape(12.dp)
 
-/** Метка достоверности: цветная точка + короткий текст. */
+/**
+ * Метка достоверности: цветная точка + короткий текст. Смена статуса — плавный перелив цвета;
+ * [pulse] — точка «дышит», пока идёт процесс (подключение), и только тогда.
+ */
 @Composable
-fun StatusChip(text: String, color: Color, modifier: Modifier = Modifier) {
+fun StatusChip(text: String, color: Color, modifier: Modifier = Modifier, pulse: Boolean = false) {
+    val col by animateColorAsState(color, tween(Motion.VIEW, easing = Motion.Standard), label = "chip")
+    val dot = if (pulse) {
+        rememberInfiniteTransition(label = "dot").animateFloat(0.35f, 1f, infiniteRepeatable(tween(700, easing = Motion.Standard), RepeatMode.Reverse), label = "a").value
+    } else 1f
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(color.copy(alpha = 0.12f))
+            .background(col.copy(alpha = 0.12f))
+            .animateContentSize(tween(Motion.STATE, easing = Motion.Standard))
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
-        Text(text, style = MaterialTheme.typography.labelMedium, color = color)
+        Box(Modifier.size(8.dp).graphicsLayer { alpha = dot }.clip(CircleShape).background(col))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = col, maxLines = 1)
     }
 }
 

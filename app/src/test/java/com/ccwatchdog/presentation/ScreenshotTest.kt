@@ -66,7 +66,7 @@ class ScreenshotTest {
         File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun shootDashboard(name: String) {
+    private fun shootDashboard(name: String, palette: com.ccwatchdog.presentation.theme.Palette = com.ccwatchdog.presentation.theme.Palettes.AMBER) {
         val now = 100_000L
         val gauges = listOf(
             GaugeConf("7E8", 0x0C, GaugeStyle.DIAL), GaugeConf("7E8", 0x0D, GaugeStyle.DIAL),
@@ -79,7 +79,7 @@ class ScreenshotTest {
         val history = mapOf(ReadKey("7E8", 0x0E) to (0 until 40).map { ChartPoint(now - 40_000 + it * 1000L, 8.0 + (it % 9) * 1.3) })
         val live = LiveState(Discovery(done = true, ecus = mapOf("7E8" to values.keys), primaryEcu = "7E8"), readings, history, polling = true, addressing = "7E8 напрямую")
         rule.setContent {
-            WatchdogTheme {
+            WatchdogTheme(palette) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
                     DashboardPageView(DashPage("t", "Двигатель", "7E8", gauges), live, now) {}
                 }
@@ -99,6 +99,21 @@ class ScreenshotTest {
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesDashboard() = shootDashboard("teyes_dashboard")
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesDashboardVw() = shootDashboard("teyes_dashboard_vw", com.ccwatchdog.presentation.theme.Palettes.VW)
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesDashboardAudi() = shootDashboard("teyes_dashboard_audi", com.ccwatchdog.presentation.theme.Palettes.AUDI)
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesDashboardSkoda() = shootDashboard("teyes_dashboard_skoda", com.ccwatchdog.presentation.theme.Palettes.SKODA)
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesDsg() = shoot("teyes_dsg", WindowWidthSizeClass.Expanded, Destination.Dsg)
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun phoneSettings() = shoot("phone_settings", WindowWidthSizeClass.Compact, Destination.Settings)
 
     /** Все иконки приборов на одном листе — проверка единого размера и читаемости. */
     @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)

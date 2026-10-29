@@ -1,8 +1,16 @@
 package com.ccwatchdog.presentation
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.LaunchedEffect
+import com.ccwatchdog.presentation.theme.Ignition
+import com.ccwatchdog.presentation.theme.Motion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,6 +87,10 @@ enum class Destination(val title: String, val icon: ImageVector, val onPhoneBar:
 @Composable
 fun AppScaffold(widthClass: WindowWidthSizeClass, initial: Destination = Destination.Home) {
     var current by rememberSaveable { mutableStateOf(initial) }
+    // «Зажигание» приборов — при каждом переходе связи в READY.
+    val app = LocalContext.current.applicationContext as WatchdogApp
+    val phase = app.session.state.collectAsStateWithLifecycle().value.phase
+    LaunchedEffect(phase) { if (phase == com.ccwatchdog.obd.Phase.READY) Ignition.wake() }
     BackHandler(enabled = current != Destination.Home) { current = Destination.Home }
     val navigate: (Destination) -> Unit = { current = it }
 
@@ -97,17 +109,18 @@ private fun WideLayout(current: Destination, navigate: (Destination) -> Unit) {
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
         NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+            // 8 разделов × 56 dp помещаются в высоту Teyes (≈500 dp); прокрутка — запас для меньших экранов.
             Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Destination.entries.forEach { d ->
                     NavigationRailItem(
                         selected = d == current,
                         onClick = { navigate(d) },
                         icon = { Icon(d.icon, contentDescription = null) },
-                        label = { Text(railLabel(d)) },
-                        modifier = Modifier.heightIn(min = 64.dp),
+                        label = { Text(railLabel(d), style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+                        modifier = Modifier.heightIn(min = 56.dp),
                         colors = NavigationRailItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                             indicatorColor = MaterialTheme.colorScheme.primary,
@@ -201,7 +214,17 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
             val session by app.session.state.collectAsStateWithLifecycle()
             PhaseChip(session.phase, compact)
         }
-        Crossfade(targetState = current, animationSpec = tween(150), label = "screen") { d ->
+        // Смена раздела: новый поднимается на 3 % высоты с проявлением, старый быстро гаснет (Material fade-through).
+        AnimatedContent(
+            targetState = current,
+            transitionSpec = {
+                (fadeIn(tween(Motion.VIEW - 100, delayMillis = 60, easing = Motion.Standard)) +
+                    slideInVertically(tween(Motion.VIEW, easing = Motion.Arrive)) { it / 32 } +
+                    scaleIn(tween(Motion.VIEW, easing = Motion.Arrive), initialScale = 0.985f))
+                    .togetherWith(fadeOut(tween(Motion.FEEDBACK, easing = Motion.Exit)))
+            },
+            label = "screen",
+        ) { d ->
             Box(Modifier.fillMaxSize()) {
                 when (d) {
                     Destination.Home -> HomeScreen(onOpenConnection = { navigate(Destination.Connection) })

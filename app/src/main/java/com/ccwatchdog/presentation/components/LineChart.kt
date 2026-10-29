@@ -22,6 +22,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ccwatchdog.domain.ChartPoint
 import com.ccwatchdog.presentation.theme.LocalStatusColors
+import com.ccwatchdog.presentation.theme.Motion
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.clipRect
 
 /**
  * Линейный график по времени. Щипок — масштаб по оси времени, перетаскивание — сдвиг,
@@ -45,6 +52,8 @@ fun LineChart(
     val gap = LocalStatusColors.current.unsupported
     val grid = MaterialTheme.colorScheme.outlineVariant
     val label = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { reveal.animateTo(1f, tween(Motion.SWEEP_UP + 200, easing = Motion.Arrive)) }
 
     Canvas(
         modifier
@@ -104,7 +113,10 @@ fun LineChart(
                 penDown = true
             }
         }
-        drawPath(path, line, style = Stroke(width = 3f))
+        // Линия «прочерчивается» слева направо при первом показе.
+        clipRect(right = leftPad + w * reveal.value) {
+            drawPath(path, line, style = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
         if (markerT != null && markerT in visStart..visEnd) {
             drawLine(gap, Offset(x(markerT), 0f), Offset(x(markerT), h), strokeWidth = 2f)
         }

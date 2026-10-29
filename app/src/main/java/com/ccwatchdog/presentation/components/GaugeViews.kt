@@ -1,6 +1,12 @@
 package com.ccwatchdog.presentation.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.geometry.CornerRadius
+import com.ccwatchdog.presentation.theme.Motion
+import com.ccwatchdog.presentation.theme.rememberNeedle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -58,16 +64,23 @@ fun GaugeTile(
     modifier: Modifier = Modifier,
     dragging: Boolean = false,
     peak: Peak? = null,
+    /** Ключ плитки для прохода «зажигания» ([Ignition]); один проход на подключение. */
+    sweepKey: String = "pid:${def.pid}",
 ) {
     val c = LocalStatusColors.current
     val fresh = r?.isFresh(now) == true
     val range = Pids.RANGES[def.pid]
     val effective = if (range == null && (style == GaugeStyle.BAR || style == GaugeStyle.DIAL)) GaugeStyle.NUMBER else style
-    val valueColor = when {
-        r?.value == null -> MaterialTheme.colorScheme.outline
-        fresh -> c.live
-        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-    }
+    // Свежее → устаревшее гаснет плавно: заметно, но без мигания.
+    val valueColor by animateColorAsState(
+        when {
+            r?.value == null -> MaterialTheme.colorScheme.outline
+            fresh -> c.live
+            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        },
+        tween(Motion.VIEW, easing = Motion.Standard),
+        label = "value",
+    )
     val valueText = r?.value?.let { def.format(it) } ?: "—"
     val note = statusNote(r, fresh, now, def.verified)
     // Цвет значка — тоже статус: на узкой плитке подписи нет, остаётся только он.
@@ -117,9 +130,9 @@ fun GaugeTile(
                 GaugeStyle.NUMBER -> BigValue(valueText, def, valueColor, compact, Modifier.align(Alignment.CenterStart))
                 GaugeStyle.BAR -> Column(Modifier.align(Alignment.BottomStart), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     BigValue(valueText, def, valueColor, compact)
-                    Bar(r?.value, range!!, valueColor)
+                    Bar(rememberNeedle(fraction(r?.value, range!!), sweepKey), r?.value != null, valueColor, c.live)
                 }
-                GaugeStyle.DIAL -> Dial(r?.value, range!!, valueText, def.unit, valueColor, compact)
+                GaugeStyle.DIAL -> Dial(rememberNeedle(fraction(r?.value, range!!), sweepKey), r?.value != null, valueText, def.unit, valueColor, c.live, compact)
                 GaugeStyle.TREND -> Column(Modifier.align(Alignment.BottomStart), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     BigValue(valueText, def, valueColor, compact)
                     val h = if (compact) 40.dp else 52.dp
@@ -184,46 +197,66 @@ private fun BigValue(text: String, def: PidDef, color: Color, compact: Boolean, 
 private fun fraction(v: Double?, range: ClosedFloatingPointRange<Double>): Float? =
     v?.let { ((it - range.start) / (range.endInclusive - range.start)).coerceIn(0.0, 1.0).toFloat() }
 
+/**
+ * Шкала: заполнение до положения [f] (уже анимированного). Без значения заполнение видно только во время
+ * прохода «зажигания» — приглушённым цветом подсветки.
+ */
 @Composable
-private fun Bar(v: Double?, range: ClosedFloatingPointRange<Double>, color: Color) {
+private fun Bar(f: Float, hasValue: Boolean, color: Color, live: Color) {
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
-    val f = fraction(v, range)
-    Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(track)) {
-        if (f != null && f > 0f) {
-            Box(Modifier.fillMaxWidth(f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(color))
+    val fill = if (hasValue) color else live.copy(alpha = 0.45f)
+    Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+        val h = size.height
+        drawRoundRect(track, cornerRadius = CornerRadius(h / 2))
+        if (f > 0.002f) {
+            val w = (size.width * f).coerceAtLeast(h)
+            drawRoundRect(fill, size = Size(w, h), cornerRadius = CornerRadius(h / 2))
+            // Светящийся край — «кончик стрелки» шкалы.
+            drawCircle(Color.White.copy(alpha = 0.8f * fill.alpha), radius = h * 0.22f, center = Offset(w - h / 2, h / 2))
         }
     }
 }
 
-/** Циферблат 240°: дорожка, заполнение до значения, риски; число — в проёме дуги снизу. */
+/**
+ * Циферблат 240°: дорожка, светящееся заполнение до положения [f] с огоньком на конце, риски;
+ * число — в проёме дуги снизу. [hasValue] = false — дуга видна только во время прохода «зажигания».
+ */
 @Composable
-private fun Dial(v: Double?, range: ClosedFloatingPointRange<Double>, text: String, unit: String, color: Color, compact: Boolean) {
+private fun Dial(f: Float, hasValue: Boolean, text: String, unit: String, color: Color, live: Color, compact: Boolean) {
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
     val tick = MaterialTheme.colorScheme.outline
-    val f = fraction(v, range)
+    val arc = if (hasValue) color else live.copy(alpha = 0.45f)
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
             val stroke = (if (compact) 9.dp else 11.dp).toPx()
-            // Дуга 240° по высоте занимает 1.5 радиуса.
-            val radius = minOf(size.width / 2f - stroke, (size.height - stroke) / 1.5f)
-            val center = Offset(size.width / 2f, stroke / 2f + radius)
+            // Дуга 240° по высоте занимает 1.5 радиуса (с запасом на свечение).
+            val radius = minOf(size.width / 2f - stroke * 1.4f, (size.height - stroke * 1.4f) / 1.5f)
+            val center = Offset(size.width / 2f, stroke * 0.7f + radius)
             val topLeft = Offset(center.x - radius, center.y - radius)
             val arcSize = Size(radius * 2, radius * 2)
             val start = 150f
             val sweep = 240f
             drawArc(track, start, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-            if (f != null) drawArc(color, start, sweep * f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
             for (i in 0..8) {
                 val a = Math.toRadians((start + sweep * i / 8f).toDouble())
                 val inner = radius - stroke * 1.6f
                 val outer = radius - stroke * 1.05f
+                // Риски, которые уже прошла стрелка, подсвечены.
+                val passed = i / 8f <= f + 0.001f && f > 0.002f
                 drawLine(
-                    tick,
+                    if (passed) arc.copy(alpha = arc.alpha * 0.55f) else tick,
                     Offset(center.x + inner * cos(a).toFloat(), center.y + inner * sin(a).toFloat()),
                     Offset(center.x + outer * cos(a).toFloat(), center.y + outer * sin(a).toFloat()),
                     strokeWidth = 2f,
                     cap = StrokeCap.Round,
                 )
+            }
+            if (f > 0.002f) {
+                drawArc(arc, start, sweep * f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+                // Огонёк на конце дуги — «кончик стрелки».
+                val a = Math.toRadians((start + sweep * f).toDouble())
+                val tip = Offset(center.x + radius * cos(a).toFloat(), center.y + radius * sin(a).toFloat())
+                drawCircle(Color.White.copy(alpha = 0.85f * arc.alpha), radius = stroke * 0.24f, center = tip)
             }
         }
         Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {

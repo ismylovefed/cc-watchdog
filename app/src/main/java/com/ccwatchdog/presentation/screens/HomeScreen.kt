@@ -1,7 +1,24 @@
 package com.ccwatchdog.presentation.screens
 
-import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.lerp
+import com.ccwatchdog.presentation.theme.Motion
+import com.ccwatchdog.presentation.theme.pressScale
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -34,7 +51,6 @@ import androidx.compose.material.icons.outlined.BluetoothSearching
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.EventNote
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -152,8 +168,18 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, onOpenConnec
         ready -> ({ conn.disconnect() })
         else -> ({ if (!conn.connectRemembered()) onOpenConnection() })
     }
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val glow by pulse.animateFloat(0.15f, 0.35f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "glow")
+    val ringColor by animateColorAsState(color, tween(Motion.VIEW, easing = Motion.Standard), label = "ring")
+    // Подключение: по кольцу бежит светящийся сегмент (только пока идёт подключение).
+    val angle = if (busy) {
+        val spin = rememberInfiniteTransition(label = "spin")
+        spin.animateFloat(0f, 360f, infiniteRepeatable(tween(1100, easing = LinearEasing)), label = "angle").value
+    } else 0f
+    // Успех: кольцо замыкается по кругу, как стрелка, дошедшая до конца шкалы.
+    val closed = remember { Animatable(if (ready) 1f else 0f) }
+    LaunchedEffect(ready) {
+        if (ready) closed.animateTo(1f, tween(Motion.SWEEP_UP + 200, easing = Motion.Arrive)) else closed.snapTo(0f)
+    }
+    val src = remember { MutableInteractionSource() }
 
     Panel(modifier) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -161,24 +187,42 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, onOpenConnec
                 Modifier
                     .padding(top = 8.dp)
                     .size(148.dp)
+                    .pressScale(src, 0.94f)
                     .clip(CircleShape)
-                    .background(color.copy(alpha = if (busy) glow else 0.14f))
-                    .border(3.dp, color, CircleShape)
-                    .clickable(enabled = !busy, onClick = onClick),
+                    .background(ringColor.copy(alpha = 0.12f))
+                    .clickable(interactionSource = src, indication = ripple(color = ringColor), enabled = !busy, onClick = onClick)
+                    .drawBehind {
+                        val w = 3.dp.toPx()
+                        val inset = w / 2 + 1.dp.toPx()
+                        val tl = Offset(inset, inset)
+                        val sz = Size(size.width - inset * 2, size.height - inset * 2)
+                        drawArc(ringColor.copy(alpha = if (ready) 0.25f else 1f), 0f, 360f, false, tl, sz, style = Stroke(w))
+                        if (busy) {
+                            drawArc(ringColor.copy(alpha = 0.22f), angle - 90f, 80f, false, tl, sz, style = Stroke(w * 3.2f, cap = StrokeCap.Round))
+                            drawArc(ringColor, angle - 90f, 80f, false, tl, sz, style = Stroke(w * 1.6f, cap = StrokeCap.Round))
+                        }
+                        if (ready) {
+                            drawArc(ringColor.copy(alpha = 0.2f), -90f, 360f * closed.value, false, tl, sz, style = Stroke(w * 3f, cap = StrokeCap.Round))
+                            drawArc(ringColor, -90f, 360f * closed.value, false, tl, sz, style = Stroke(w, cap = StrokeCap.Round))
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                if (busy) CircularProgressIndicator(Modifier.size(148.dp), color = color, strokeWidth = 3.dp)
-                Icon(
+                AnimatedContent(
                     when {
                         ready -> Icons.Outlined.Check
                         busy -> Icons.Outlined.BluetoothSearching
                         s.phase == Phase.FAILED -> Icons.Outlined.Refresh
                         else -> Icons.Outlined.Bluetooth
                     },
-                    contentDescription = null,
-                    tint = color,
-                    modifier = Modifier.size(56.dp),
-                )
+                    transitionSpec = {
+                        (fadeIn(tween(Motion.STATE)) + scaleIn(tween(Motion.VIEW, easing = Motion.Arrive), initialScale = 0.6f))
+                            .togetherWith(fadeOut(tween(Motion.FEEDBACK)) + scaleOut(tween(Motion.FEEDBACK), targetScale = 0.8f))
+                    },
+                    label = "icon",
+                ) { icon ->
+                    Icon(icon, contentDescription = null, tint = ringColor, modifier = Modifier.size(56.dp))
+                }
             }
             Text(
                 when {
@@ -190,7 +234,7 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, onOpenConnec
                     else -> "Подключиться"
                 },
                 style = MaterialTheme.typography.titleLarge,
-                color = color,
+                color = ringColor,
                 textAlign = TextAlign.Center,
             )
             Text(
@@ -213,12 +257,31 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, onOpenConnec
     }
 }
 
-/** Силуэт четырёхдверного купе (линия как у Passat CC), рисуется линией по сетке 200×56. */
+/**
+ * Силуэт четырёхдверного купе (линия как у Passat CC), рисуется линией по сетке 200×56; перед — слева.
+ * Подключение — главный момент главной: от фары по контуру бежит свет подсветки, затем загораются фара и фонарь.
+ * Связь пропала — подсветка гаснет.
+ */
 @Composable
 private fun CarSilhouette(modifier: Modifier, active: Boolean) {
     val c = LocalStatusColors.current
-    val line = if (active) c.live else MaterialTheme.colorScheme.onSurfaceVariant
-    val fill = line.copy(alpha = 0.10f)
+    val base = MaterialTheme.colorScheme.onSurfaceVariant
+    val lit = remember { Animatable(if (active) 1f else 0f) }
+    val glow = remember { Animatable(if (active) 1f else 0f) }
+    LaunchedEffect(active) {
+        if (active) {
+            lit.snapTo(0f)
+            lit.animateTo(1f, tween(1100, easing = Motion.Arrive))
+            glow.animateTo(1f, tween(Motion.VIEW, easing = Motion.Standard))
+        } else {
+            glow.animateTo(0f, tween(Motion.STATE, easing = Motion.Exit))
+            lit.animateTo(0f, tween(Motion.VIEW, easing = Motion.Exit))
+        }
+    }
+    val live = c.live
+    val tail = c.error
+    val measure = remember { PathMeasure() }
+    val segment = remember { Path() }
     Canvas(modifier) {
         val sx = size.width / 200f
         val sy = size.height / 56f
@@ -250,16 +313,40 @@ private fun CarSilhouette(modifier: Modifier, active: Boolean) {
             moveTo(110f, 12f)
             lineTo(108f, 25f)
         }
+        val p = lit.value
+        val g = glow.value
+        val main = Stroke(2.2.dp.toPx() / k, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val thin = Stroke(1.6.dp.toPx() / k, cap = StrokeCap.Round, join = StrokeJoin.Round)
         scale(k, k, pivot = Offset.Zero) {
             translate(dx / k, 0f) {
-                drawPath(body, Brush.verticalGradient(listOf(fill, Color.Transparent), 0f, 44f))
-                drawPath(body, line, style = Stroke(2.2.dp.toPx() / k, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(windows, line.copy(alpha = 0.7f), style = Stroke(1.6.dp.toPx() / k, cap = StrokeCap.Round, join = StrokeJoin.Round))
-                for (x in listOf(44f, 160f)) {
-                    drawCircle(line, radius = 11f, center = Offset(x, 44f), style = Stroke(2.2.dp.toPx() / k))
-                    drawCircle(line.copy(alpha = 0.5f), radius = 4f, center = Offset(x, 44f))
+                // Луч фары вперёд (влево) и отсвет на дороге.
+                if (g > 0f) {
+                    drawRect(
+                        Brush.horizontalGradient(listOf(Color.Transparent, live.copy(alpha = 0.22f * g)), -dx / k, 8f),
+                        topLeft = Offset(-dx / k, 30f), size = Size(dx / k + 8f, 10f),
+                    )
+                    drawOval(Brush.radialGradient(listOf(live.copy(alpha = 0.16f * g), Color.Transparent), Offset(100f, 56f), 90f), Offset(10f, 50f), Size(180f, 10f))
                 }
-                drawLine(line.copy(alpha = 0.35f), Offset(0f, 55.5f), Offset(200f, 55.5f), strokeWidth = 1.dp.toPx() / k)
+                drawPath(body, Brush.verticalGradient(listOf(lerp(base, live, p).copy(alpha = 0.06f + 0.06f * p), Color.Transparent), 0f, 44f))
+                drawPath(body, base.copy(alpha = 1f - 0.55f * p), style = main)
+                drawPath(windows, lerp(base, live, p).copy(alpha = 0.7f), style = thin)
+                for (x in listOf(44f, 160f)) {
+                    drawCircle(lerp(base, live, p), radius = 11f, center = Offset(x, 44f), style = Stroke(2.2.dp.toPx() / k))
+                    drawCircle(lerp(base, live, p).copy(alpha = 0.5f), radius = 4f, center = Offset(x, 44f))
+                }
+                // Свет бежит по контуру от фары.
+                if (p > 0f) {
+                    measure.setPath(body, false)
+                    segment.reset()
+                    measure.getSegment(0f, measure.length * p, segment, true)
+                    drawPath(segment, live.copy(alpha = 0.25f), style = Stroke(6.dp.toPx() / k, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(segment, live, style = main)
+                }
+                if (g > 0f) {
+                    drawCircle(Brush.radialGradient(listOf(live.copy(alpha = 0.9f * g), Color.Transparent), Offset(8f, 33f), 9f), radius = 9f, center = Offset(8f, 33f))
+                    drawCircle(Brush.radialGradient(listOf(tail.copy(alpha = 0.8f * g), Color.Transparent), Offset(194f, 30f), 6f), radius = 6f, center = Offset(194f, 30f))
+                }
+                drawLine(lerp(base, live, p).copy(alpha = 0.35f), Offset(0f, 55.5f), Offset(200f, 55.5f), strokeWidth = 1.dp.toPx() / k)
             }
         }
     }
