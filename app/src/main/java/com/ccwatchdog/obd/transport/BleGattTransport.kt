@@ -162,16 +162,25 @@ class BleGattTransport(
         val c = writeChar ?: throw IOException("нет соединения")
         for (start in bytes.indices step CHUNK) {
             val part = bytes.copyOfRange(start, minOf(start + CHUNK, bytes.size))
+            // Предыдущая запись могла остаться в стеке GATT (её ожидание отменили при смене экрана): пока она не
+            // завершена, новая не запустится — ждём, иначе все команды возврата адаптера пропадают за 20 мс
+            // (журнал 07.11.2026 23:40:53: «запись не запущена» ×13, адаптер остался в TP2.0, приборы без данных).
+            writeDone?.takeIf { !it.isCompleted }?.let { prev -> withTimeoutOrNull(1_000) { prev.await() } }
             val done = CompletableDeferred<Int>().also { writeDone = it }
-            val started = if (Build.VERSION.SDK_INT >= 33) {
-                g.writeCharacteristic(c, part, writeType) == BluetoothStatusCodes.SUCCESS
-            } else {
-                @Suppress("DEPRECATION")
-                c.writeType = writeType
-                @Suppress("DEPRECATION")
-                c.value = part
-                @Suppress("DEPRECATION")
-                g.writeCharacteristic(c)
+            var started = false
+            for (attempt in 0 until 4) {
+                started = if (Build.VERSION.SDK_INT >= 33) {
+                    g.writeCharacteristic(c, part, writeType) == BluetoothStatusCodes.SUCCESS
+                } else {
+                    @Suppress("DEPRECATION")
+                    c.writeType = writeType
+                    @Suppress("DEPRECATION")
+                    c.value = part
+                    @Suppress("DEPRECATION")
+                    g.writeCharacteristic(c)
+                }
+                if (started) break
+                kotlinx.coroutines.delay(120)
             }
             if (!started) throw IOException("BLE: запись не запущена")
             val st = withTimeoutOrNull(3_000) { done.await() } ?: throw IOException("BLE: тайм-аут записи")

@@ -18,12 +18,14 @@ object ClusterPids {
     private fun def(pid: Int, did: Int, name: String, unit: String, decimals: Int, verified: Boolean, decode: (IntArray) -> Double) =
         PidDef(pid, name, unit, 1, decimals, decode, did = did, verified = verified)
 
-    /** Байт DID → значение; формулы — из перебора 07.11, не из документации. */
+    /**
+     * Байт DID → значение. Сверка со щитком 07.11.2026 23:34–23:36 (две пары, плитка 202F при формуле A−40):
+     * 113 ↔ щиток 95, 116 ↔ щиток 98 → байт 0x99/0x9C, формула **A − 58** (наклон 1). Не проверено на холодной —
+     * нужна третья пара утром. 2203 (B−40 = 94 при ОЖ 99 в другой программе), 2270 (A−40 = 91) и 222A (A/2−40 = наружная,
+     * −0,5 сошлось) по решению владельца скрыты — константы оставлены.
+     */
     val defs = listOf(
-        def(OIL, 0x202F, "Масло двигателя (щиток)", "°C", 0, false) { it[0] - 40.0 },
-        def(T2270, 0x2270, "Щиток DID 2270 (масло или ОЖ)", "°C", 0, false) { it[0] - 40.0 },
-        def(COOLANT, 0x2203, "ОЖ (щиток)", "°C", 0, false) { (it.getOrNull(1) ?: it[0]) - 40.0 },
-        def(OUTSIDE, 0x222A, "Наружная температура (щиток)", "°C", 1, false) { it[0] / 2.0 - 40.0 },
+        def(OIL, 0x202F, "Масло двигателя (щиток)", "°C", 0, false) { it[0] - 58.0 },
     )
 
     val ALL = defs.map { it.pid }
@@ -31,8 +33,6 @@ object ClusterPids {
 
     fun did(pid: Int): Int? = BY_PID[pid]?.did
 
-    val FORMULAS = mapOf(
-        OIL to "DID 202F: A−40", T2270 to "DID 2270: A−40", COOLANT to "DID 2203: B−40", OUTSIDE to "DID 222A: A/2−40",
-    )
-    val RANGES = mapOf(OIL to 0.0..150.0, T2270 to 0.0..150.0, COOLANT to 0.0..130.0, OUTSIDE to -40.0..50.0)
+    val FORMULAS = mapOf(OIL to "DID 202F: A−58 (две пары со щитком 07.11.2026: 95, 98; холодная не сверена)")
+    val RANGES = mapOf(OIL to 0.0..150.0)
 }

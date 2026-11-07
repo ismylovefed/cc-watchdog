@@ -68,10 +68,7 @@ class DashboardStore(private val prefs: SharedPreferences) {
         if (prefs.getBoolean(KEY_CLUSTER_PAGE, false)) return
         prefs.edit().putBoolean(KEY_CLUSTER_PAGE, true).apply()
         if (_pages.value.none { it.ecu == com.ccwatchdog.obd.protocol.ClusterPids.ECU }) {
-            val g = listOf(
-                com.ccwatchdog.obd.protocol.ClusterPids.OIL to GaugeStyle.BAR, com.ccwatchdog.obd.protocol.ClusterPids.COOLANT to GaugeStyle.BAR,
-                com.ccwatchdog.obd.protocol.ClusterPids.T2270 to GaugeStyle.NUMBER, com.ccwatchdog.obd.protocol.ClusterPids.OUTSIDE to GaugeStyle.NUMBER,
-            ).map { (pid, st) -> GaugeConf(com.ccwatchdog.obd.protocol.ClusterPids.ECU, pid, st) }
+            val g = listOf(GaugeConf(com.ccwatchdog.obd.protocol.ClusterPids.ECU, com.ccwatchdog.obd.protocol.ClusterPids.OIL, GaugeStyle.BAR))
             save(_pages.value + DashPage(UUID.randomUUID().toString(), "Щиток", com.ccwatchdog.obd.protocol.ClusterPids.ECU, g))
         }
     }

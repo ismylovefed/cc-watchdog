@@ -148,6 +148,21 @@ class LiveDataEngine(
             } finally {
                 // Блок мог сменить заголовок/фильтры (UDS, TP2.0) — опрос заново выставит адресацию.
                 header = null
+                // Страховка: формат ISO-TP и протокол 6 — даже если возврат внутри блока сорвался (отмена при смене
+                // экрана, журнал 07.11.2026 23:40:53). Вне отмены, с паузой, пока адаптер не ответит «OK».
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    for (c in listOf("ATCAF1", "ATSP6")) {
+                        var ok = false
+                        for (attempt in 0 until 4) {
+                            val r = runCatching { proto.send(c, 2000, 1) }.getOrNull()
+                            if (r is AdapterResponse.Disconnected) return@withContext
+                            ok = (r as? AdapterResponse.Lines)?.lines?.any { it.contains("OK") } == true
+                            if (ok) break
+                            delay(150)
+                        }
+                        if (!ok) log.error("$c после исключительного доступа не принят — приборы могут остаться без данных")
+                    }
+                }
             }
         }
     }
@@ -250,6 +265,9 @@ class LiveDataEngine(
         log.info(if (ok) "ускоренный режим (число ответов в запросе) поддерживается" else "число ответов в запросе не поддерживается")
         return ok
     }
+
+    /** Ответ на `01 pid`, полученный вне опроса движка (смешанный экран): в показания, историю и запись как обычно. */
+    fun recordObd(pid: Int, r: AdapterResponse, keys: List<ReadKey>) = record(pid, r, keys)
 
     private fun record(pid: Int, r: AdapterResponse, keys: List<ReadKey>) {
         val now = clock()
