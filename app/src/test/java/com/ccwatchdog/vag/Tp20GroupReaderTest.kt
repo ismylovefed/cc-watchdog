@@ -30,6 +30,8 @@ internal class FakeTp20Ecu(
     private val hiddenChannelTestAfter: Int? = null,
     /** Пока блок ждёт A1, чужой запрос он просто пропускает (ждёт дальше); false — как DSG 24.10: замолкает насовсем. */
     private val patientWhileAwaitingA1: Boolean = false,
+    /** Ответ на ATDPN: «A6» — машина; «B» — адаптер застрял в TP2.0 после прошлого сеанса (журнал 07.11.2026). */
+    private val dpn: String = "A6",
     /** Ответы на OBD-запросы сервиса 01 («010C» и т. п.). */
     private val obd: (String) -> AdapterResponse? = { null },
     /** Подтверждения «без ожидания» не доходят до блока — он повторяет последний кадр в начале следующего ответа. */
@@ -60,7 +62,7 @@ internal class FakeTp20Ecu(
 
     override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse {
         sent += command
-        if (command == "ATDPN") return lines("A6")
+        if (command == "ATDPN") return lines(dpn)
         if (command.startsWith("AT")) return lines("OK")
         if (command.length == 4 && command.startsWith("01")) return obd(command) ?: AdapterResponse.NoData
         var hex = command
@@ -231,6 +233,15 @@ class Tp20GroupReaderTest {
         assertTrue(reads.toString(), reads.all { it is GroupRead.Ok }) // группа 96 перечитана после переоткрытия
         assertEquals(2, ecu.opens)
         assertEquals(1, ecu.sent.count { it.startsWith("A3") })
+    }
+
+    /** Журнал 07.11.2026: ATDPN → «B», возврат ATSPB — адаптер навсегда в TP2.0, приборы и UDS без данных. */
+    @Test fun neverRestoresAdapterIntoTp20ProtocolB() = runTest {
+        val ecu = FakeTp20Ecu(0x02, dpn = "B", answer = ::dsg)
+        Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { it.read(97) }.getOrThrow()
+        assertTrue(ecu.sent.toString(), "ATSP6" in ecu.sent)
+        assertEquals(1, ecu.sent.count { it.startsWith("ATSPB") }) // только установка перед каналом, не возврат
+        assertTrue(ecu.sent.indexOf("ATSP6") > ecu.sent.lastIndexOf("A8"))
     }
 
     @Test fun fastAckSendsLastAckWithoutWaiting() = runTest {

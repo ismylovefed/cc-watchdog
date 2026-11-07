@@ -121,16 +121,16 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
         }
     }
     val demo by app.demo.on.collectAsStateWithLifecycle()
-    // Вкладка 0 — «Панель» (основные данные как на щитке), дальше — экраны пользователя.
-    val pager = rememberPagerState { pages.size + 1 }
+    // Вкладки — экраны владельца («Панель» со стрелками убрана по его решению 07.11.2026).
+    val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
-    val idx = pager.currentPage.coerceIn(0, pages.size)
-    val page = pages.getOrNull(idx - 1)
+    val idx = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+    val page = pages.getOrNull(idx)
 
     // Опрашивается только видимый экран: один блок — напрямую, смешанный — все блоки; «Панель» — двигатель по OBD.
     LaunchedEffect(page, idx) {
-        engine.setTarget(if (idx == 0) com.ccwatchdog.obd.protocol.PollTarget("7E8", CockpitData.OBD_KEYS) else page?.target())
+        engine.setTarget(page?.target())
     }
     // Ушли с «Приборов» — цель снимается: канал TP2.0 (экраны групп) закрывается, адаптер свободен.
     DisposableEffect(Unit) { onDispose { engine.setTarget(null) } }
@@ -147,18 +147,10 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
             divider = {},
             modifier = Modifier.weight(1f),
         ) {
-            Tab(
-                selected = idx == 0,
-                onClick = { scope.launch { pager.animateScrollToPage(0) } },
-                text = { Text("ПАНЕЛЬ", style = tabStyle()) },
-                selectedContentColor = MaterialTheme.colorScheme.onSurface,
-                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.heightIn(min = 56.dp),
-            )
             pages.forEachIndexed { i, p ->
                 Tab(
-                    selected = i + 1 == idx,
-                    onClick = { scope.launch { pager.animateScrollToPage(i + 1) } },
+                    selected = i == idx,
+                    onClick = { scope.launch { pager.animateScrollToPage(i) } },
                     text = { Text(p.title.uppercase(), style = tabStyle()) },
                     selectedContentColor = MaterialTheme.colorScheme.onSurface,
                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -171,7 +163,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
                     val d = live.discovery
                     val p = store.add("Экран ${pages.size + 1}", d.primaryEcu ?: "7E8", emptyList())
                     editId = p.id
-                    scope.launch { pager.animateScrollToPage(pages.size + 1) }
+                    scope.launch { pager.animateScrollToPage(pages.size) }
                 },
                 icon = { Icon(Icons.Outlined.Add, contentDescription = "Добавить экран") },
                 unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -210,9 +202,8 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
             }
         }
 
-        HorizontalPager(pager, Modifier.weight(1f), key = { if (it == 0) "cockpit" else pages.getOrNull(it - 1)?.id ?: it }) { i ->
-            if (i == 0) CockpitView(live, now)
-            pages.getOrNull(i - 1)?.let { p ->
+        HorizontalPager(pager, Modifier.weight(1f), key = { pages.getOrNull(it)?.id ?: it }) { i ->
+            pages.getOrNull(i)?.let { p ->
                 DashboardPageView(p, live, now, peaks, onReorder = { order -> store.update(p.copy(gauges = order + p.gauges.filterNot { it in order })) }) { editId = p.id }
             }
         }

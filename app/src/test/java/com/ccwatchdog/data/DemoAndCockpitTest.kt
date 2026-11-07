@@ -6,7 +6,6 @@ import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.Reading
 import com.ccwatchdog.obd.protocol.ReadingStatus
 import com.ccwatchdog.presentation.components.carGeometry
-import com.ccwatchdog.presentation.screens.CockpitData
 import com.ccwatchdog.vehicle.CarModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -41,26 +40,6 @@ class DemoAndCockpitTest {
             assertTrue("${it.rpm}", it.rpm in 600.0..7000.0)
             assertTrue("${it.speed}", it.speed in 0.0..140.0)
         }
-    }
-
-    @Test fun cockpitTakesFreshValuesOnly() {
-        val now = 1_000_000L
-        val d = CockpitData.from(demoLive(30.0, now), now)
-        assertEquals(DemoDrive.sample(30.0).speed, d.speed!!, 1e-9)
-        assertTrue(d.gearText!!.startsWith("D"))
-        assertTrue(d.boost != null && d.coolant != null && d.fuel != null)
-        val stale = CockpitData.from(demoLive(30.0, now, fresh = false), now)
-        assertNull(stale.speed)
-        assertNull(stale.gearText)
-    }
-
-    @Test fun cockpitFallsBackToObd() {
-        val now = 1_000_000L
-        val r = Reading(0x0D, 57.0, now - 100, ReadingStatus.OK, now - 100, null, "7E8")
-        val d = CockpitData.from(LiveState(readings = mapOf(ReadKey("7E8", 0x0D) to r)), now)
-        assertEquals(57.0, d.speed!!, 0.0)
-        assertNull(d.rpm)
-        assertNull(d.gearText) // нет ни селектора, ни передачи — «—», а не выдуманное
     }
 
     @Test fun modelFromVin() {
