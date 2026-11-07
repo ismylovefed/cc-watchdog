@@ -286,6 +286,8 @@ class Tp20GroupReader(
         }
         var resp = tx(frame, first)
         val data = mutableListOf<Int>()
+        // Блок молчит на запрос — сколько раз уже пробовали его разбудить.
+        var silentTries = 0
         repeat(12) {
             var needAck: Int? = null
             var last = false
@@ -343,6 +345,28 @@ class Tp20GroupReader(
                     channelTestPending = false
                     log.info("TP2.0: проверка канала от блока (A3) → A1, ответ не собран — слушаем")
                     tx("A1$PARAMS", BURST)
+                }
+                data.isEmpty() -> {
+                    // Блок не ответил вовсе. Чаще всего он сам послал A3, пока адаптер не слушал шину, и теперь
+                    // молчит, пока не получит A1 (журнал 26.10.2026 19:29:23: 12 × «A3 → NO DATA», затем переоткрытие —
+                    // пауза ~4 с в приборах; CSV 27.10.2026: такие паузы каждые 10–20 с). Отвечаем A1 сразу, потом
+                    // один раз повторяем запрос; только после этого — канал заново.
+                    silentTries++
+                    when (silentTries) {
+                        1 -> {
+                            log.info("TP2.0: блок молчит — A1 на случай пропущенной проверки канала")
+                            trace += "запрос ${kwp.joinToString(" ") { "%02X".format(it) }}: блок молчит — A1, повтор"
+                            tx("A1$PARAMS", BURST)
+                        }
+                        // Повтор того же кадра с тем же номером: блок его не принимал, значит ждёт именно этот номер.
+                        2 -> tx(frame, first)
+                        3 -> tx("A3", BURST)
+                        else -> {
+                            broken = true
+                            trace += "ответ на ${kwp.joinToString(" ") { "%02X".format(it) }} не пришёл: блок молчит"
+                            return null
+                        }
+                    }
                 }
                 else -> tx("A3", BURST)
             }

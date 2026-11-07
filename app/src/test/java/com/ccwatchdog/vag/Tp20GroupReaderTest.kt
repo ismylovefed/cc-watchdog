@@ -26,6 +26,10 @@ internal class FakeTp20Ecu(
     private var dropOnce: Boolean = false,
     /** Как DSG 0AM: после N-го ответа блок шлёт A3 и молчит, пока не получит A1 (журнал 24.10.2026 17:25). */
     private val channelTestAfter: Int? = null,
+    /** То же, но A3 блока до адаптера не дошёл (адаптер не слушал): блок молчит, тестер об этом не знает. */
+    private val hiddenChannelTestAfter: Int? = null,
+    /** Пока блок ждёт A1, чужой запрос он просто пропускает (ждёт дальше); false — как DSG 24.10: замолкает насовсем. */
+    private val patientWhileAwaitingA1: Boolean = false,
     /** Ответы на OBD-запросы сервиса 01 («010C» и т. п.). */
     private val obd: (String) -> AdapterResponse? = { null },
     /** Подтверждения «без ожидания» не доходят до блока — он повторяет последний кадр в начале следующего ответа. */
@@ -71,8 +75,12 @@ internal class FakeTp20Ecu(
                 acksBeforeA1++
                 return AdapterResponse.NoData
             }
+            if (b[0] == 0xA1) {
+                awaitA1 = false
+                return AdapterResponse.NoData
+            }
+            if (patientWhileAwaitingA1) return AdapterResponse.NoData
             awaitA1 = false
-            if (b[0] == 0xA1) return AdapterResponse.NoData
             silent = true
         }
         if (silent && !(b.size == 7 && b[1] == 0xC0)) return AdapterResponse.NoData
@@ -117,6 +125,7 @@ internal class FakeTp20Ecu(
                     out += "300 A3"
                     awaitA1 = true
                 }
+                if (replies == hiddenChannelTestAfter) awaitA1 = true
                 lines(*out.toTypedArray())
             }
             else -> AdapterResponse.NoData
@@ -198,6 +207,30 @@ class Tp20GroupReaderTest {
         assertEquals(1, ecu.opens) // без переоткрытия канала
         assertTrue("A10F8AFF32FF" in ecu.sent)
         assertEquals(1, ecu.acksBeforeA1) // сначала подтверждение данных, потом A1
+    }
+
+    /**
+     * Журнал 26.10.2026 19:29:23: блок послал A3, пока адаптер не слушал, и замолчал; запрос остался без ответа.
+     * Раньше — 12 × «A3 → NO DATA» и переоткрытие канала (~4 с без значений). Теперь: A1, повтор запроса, канал тот же.
+     */
+    @Test fun silentEcuAfterMissedChannelTestRecoversWithoutReopening() = runTest {
+        val ecu = FakeTp20Ecu(0x02, hiddenChannelTestAfter = 1, patientWhileAwaitingA1 = true, answer = ::dsg)
+        val reads = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { s -> listOf(97, 96, 97).map { s.read(it) } }.getOrThrow()
+        assertTrue(reads.toString(), reads.all { it is GroupRead.Ok })
+        assertEquals(1, ecu.opens)
+        assertTrue(ecu.sent.any { it.startsWith("A10F8AFF32FF") })
+        // Запрос группы 96 ушёл дважды: до A1 (без ответа) и после.
+        assertEquals(2, ecu.sent.count { it.startsWith("1") && it.length >= 10 && it.substring(6, 10) == "2160" })
+        assertTrue("без слепого прослушивания A3", ecu.sent.none { it.startsWith("A3") })
+    }
+
+    /** Блок замолчал насовсем (как DSG 24.10): канал заново, но после 4 попыток (~0,7 с), а не 12 (~2,2 с). */
+    @Test fun deafEcuReopensAfterFewTriesNotTwelve() = runTest {
+        val ecu = FakeTp20Ecu(0x02, hiddenChannelTestAfter = 1, answer = ::dsg)
+        val reads = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { s -> listOf(97, 96, 97).map { s.read(it) } }.getOrThrow()
+        assertTrue(reads.toString(), reads.all { it is GroupRead.Ok }) // группа 96 перечитана после переоткрытия
+        assertEquals(2, ecu.opens)
+        assertEquals(1, ecu.sent.count { it.startsWith("A3") })
     }
 
     @Test fun fastAckSendsLastAckWithoutWaiting() = runTest {
