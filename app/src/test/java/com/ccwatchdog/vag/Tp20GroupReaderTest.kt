@@ -65,6 +65,9 @@ internal class FakeTp20Ecu(
         if (command == "ATDPN") return lines(dpn)
         if (command.startsWith("AT")) return lines("OK")
         if (command.length == 4 && command.startsWith("01")) return obd(command) ?: AdapterResponse.NoData
+        // Сырые кадры смешанного экрана: «02 01 pid 00…» (+цифра) → как обычный OBD; «03 22 hi lo 00…» → щиток.
+        if (command.startsWith("0201") && command.length >= 16) return obd("01" + command.substring(4, 6)) ?: AdapterResponse.NoData
+        if (command.startsWith("0322") && command.length >= 16) return lines("77E 04 62 " + command.substring(4, 6) + " " + command.substring(6, 8) + " 99 00 00 00")
         var hex = command
         if (hex.length % 2 == 1) {
             if (!countDigit) return AdapterResponse.Error("команда не распознана адаптером", "?")
@@ -242,6 +245,14 @@ class Tp20GroupReaderTest {
         assertTrue(ecu.sent.toString(), "ATSP6" in ecu.sent)
         assertEquals(1, ecu.sent.count { it.startsWith("ATSPB") }) // только установка перед каналом, не возврат
         assertTrue(ecu.sent.indexOf("ATSP6") > ecu.sent.lastIndexOf("A8"))
+    }
+
+    /** Возврат адаптера: каждая команда один раз, если «OK» пришло сразу (08.11.2026: цикл с return@repeat слал всё дважды). */
+    @Test fun restoreSendsEachCommandOnceWhenAcknowledged() = runTest {
+        val ecu = FakeTp20Ecu(0x02, answer = ::dsg)
+        Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { it.read(97) }.getOrThrow()
+        val after = ecu.sent.subList(ecu.sent.lastIndexOf("A8"), ecu.sent.size)
+        assertEquals(listOf("A8", "ATCAF1", "ATCFC1", "ATAT1", "ATST32", "ATAR", "ATSP6"), after)
     }
 
     @Test fun fastAckSendsLastAckWithoutWaiting() = runTest {

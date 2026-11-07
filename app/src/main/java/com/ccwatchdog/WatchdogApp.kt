@@ -41,6 +41,7 @@ class WatchdogApp : Application() {
         liveData.start()
         com.ccwatchdog.vag.GroupLiveSource(appScope, liveData, exchangeLog).start()
         com.ccwatchdog.vag.ClusterLiveSource(appScope, liveData, exchangeLog).start()
+        com.ccwatchdog.vag.MixedLiveSource(appScope, liveData, exchangeLog).start()
         dashboards.ensureClusterPage()
         dashboards.ensureTpPages()
         alerts.start()

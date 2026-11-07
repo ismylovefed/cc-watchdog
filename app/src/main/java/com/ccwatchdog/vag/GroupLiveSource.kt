@@ -37,7 +37,7 @@ class GroupLiveSource(
                         if (t.keys.any { it.pid == TpPids.pid(115, TpPids.BOOST_GAUGE) }) ambient = readAmbient(proto)
                         Tp20GroupReader(proto, log).session(TpPids.address(ecu)) { s ->
                             while (coroutineContext.isActive) {
-                                for (g in groups) publish(ecu, t.keys, s.read(g))
+                                for (g in groups) GroupPublisher.publish(engine, ecu, t.keys, s.read(g), ambient, clock())
                             }
                         }
                     }
@@ -57,10 +57,13 @@ class GroupLiveSource(
         return f.data.firstOrNull()?.let { it * 10.0 } ?: ambient
     }
 
-    private fun publish(ecu: String, keys: Set<ReadKey>, r: GroupRead) {
+}
+
+/** Значения группы → показания движка (прямые поля и расчётные, например избыточный наддув по [ambient]). */
+internal object GroupPublisher {
+    fun publish(engine: LiveDataEngine, ecu: String, keys: Set<ReadKey>, r: GroupRead, ambient: Double?, now: Long) {
         val ok = r as? GroupRead.Ok ?: return
-        val now = clock()
-        keys.filter { TpPids.group(it.pid) == r.group }.forEach { k ->
+        keys.filter { it.ecu == ecu && TpPids.group(it.pid) == r.group }.forEach { k ->
             if (TpPids.isDerived(k.pid)) {
                 TpPids.derived(k.pid, ok.fields, ambient)?.let { engine.external(ReadKey(ecu, k.pid), it, now, "расчёт") }
                 return@forEach

@@ -68,19 +68,48 @@ class Tp20GroupReader(
                 // фильтр оставался на 300, и опрос приборов получал NO DATA до переподключения).
                 // Каждая команда возврата должна подтвердиться «OK»: после A8 адаптер может ещё печатать хвост шины
                 // (журнал 26.10.2026: «300 A8 STOPPED ?» на ATCAF1), и команда теряется — тогда повтор.
+                // Смена экрана отменяет сеанс посреди записи BLE: первые команды возврата могут упасть, пока стек
+                // GATT занят (журнал 07.11.2026 23:40:53) — пауза и повтор, пока адаптер не ответит «OK».
                 for (c in listOf("ATCAF1", "ATCFC1", "ATAT1", "ATST32", "ATAR", "ATSP$saved")) {
-                    repeat(2) { attempt ->
+                    var ok = false
+                    for (attempt in 0 until 4) {
                         val r = runCatching { proto.send(c, 2000, 1) }.getOrNull()
-                        val ok = (r as? AdapterResponse.Lines)?.lines?.any { it.contains("OK") } == true
-                        if (ok || r is AdapterResponse.Disconnected) return@repeat
-                        if (attempt == 1) log.info("TP2.0: адаптер не подтвердил $c при возврате (${r?.let { Tp20Client.rawText(it) } ?: "исключение"})")
+                        if (r is AdapterResponse.Disconnected) return@withContext
+                        ok = (r as? AdapterResponse.Lines)?.lines?.any { it.contains("OK") } == true
+                        if (ok) break
+                        delay(150)
                     }
+                    if (!ok) log.info("TP2.0: адаптер не подтвердил $c при возврате")
                 }
             }
         }
     }
 
     private var address = 0
+    /** CAN ID открытого канала: наш → блок и блок → нам (для возврата после [aside]). */
+    private var chanTx = 0
+    private var chanRx = 0
+
+    /**
+     * Чужой обмен внутри сеанса TP2.0 (смешанные экраны): заголовок/фильтр на [txId]/[rxId], [block] шлёт сырые кадры
+     * ([RawCan]), затем заголовок и фильтр канала возвращаются, а следующий запрос начнётся с проверки канала A3.
+     * Канал при этом открыт; блок может прислать свою проверку A3, пока мы «в стороне», — это разбирает [request]
+     * (молчание → A1 → повтор). Держать [block] коротким (≤ 1 с).
+     */
+    suspend fun <T> aside(txId: Int, rxId: Int, block: suspend (AdapterProtocol) -> T): T {
+        flushChannelTest()
+        cmd("ATSH%03X".format(txId))
+        cmd("ATCRA%03X".format(rxId))
+        try {
+            return block(proto)
+        } finally {
+            withContext(NonCancellable) {
+                runCatching { cmd("ATSH%03X".format(chanTx)); cmd("ATCRA%03X".format(chanRx)) }
+            }
+            lastTx = 0L
+        }
+    }
+
     /** Последний ответ не собран (кадры потеряны) — перед следующим запросом канал открывается заново. */
     private var broken = false
 
@@ -135,6 +164,8 @@ class Tp20GroupReader(
         val (tx, rx) = Tp20Client.parseSetup(frame) ?: return "блок отказал в канале: $hex"
         trace += "канал: передача %03X, приём %03X".format(tx, rx)
         log.info("TP2.0 %02X (ELM PB): tx=%03X rx=%03X".format(address, tx, rx))
+        chanTx = tx
+        chanRx = rx
         for (c in listOf("ATSH%03X".format(tx), "ATCRA%03X".format(rx))) {
             val r = cmd(c)
             if (r !is AdapterResponse.Lines) return "адаптер не принял $c"

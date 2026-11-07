@@ -372,7 +372,7 @@ private fun PageEditSheet(
                     Column(Modifier.weight(1f)) {
                         Text(
                             when {
-                                e == null -> "Несколько блоков"
+                                e == null -> "Все источники (смешанный экран)"
                                 e == CanPids.CAN_ECU -> "Шина CAN (Robotell)"
                                 e == TpPids.ENGINE -> "Двигатель — группы (как VAG-COM)"
                                 e == TpPids.GEARBOX -> "Коробка — группы (как VAG-COM)"
@@ -383,7 +383,7 @@ private fun PageEditSheet(
                         )
                         Text(
                             when {
-                                e == null -> "Запрос всем блокам сразу — медленнее"
+                                e == null -> "OBD, группы TP2.0 и щиток на одном экране: канал TP2.0 держится открытым, OBD и щиток читаются в нём по кругу (~2 с на круг). Не проверено на машине 08.11."
                                 e == CanPids.CAN_ECU -> "Пассивно, без запросов; нужно «Слушать» в «Связь → Шина CAN»"
                                 e in TpPids.ECUS -> "Через VIECAR по TP2.0, только чтение; пока экран открыт, приборы OBD не опрашиваются"
                                 e == ClusterPids.ECU -> "Через VIECAR по UDS 22, только чтение; DID найдены перебором 07.11, масло/ОЖ не сверены; пока экран открыт, приборы OBD не опрашиваются"
