@@ -130,7 +130,7 @@ private fun VehicleHero(v: VehicleInfo, s: SessionState, demo: Boolean, onPickMo
         CarSilhouette(
             model,
             active = s.phase == Phase.READY || demo,
-            modifier = Modifier.fillMaxWidth().aspectRatio(4.2f).padding(horizontal = 8.dp).clickable(onClickLabel = "Выбрать модель", onClick = onPickModel),
+            modifier = Modifier.fillMaxWidth().aspectRatio(3.2f).padding(horizontal = 4.dp).clickable(onClickLabel = "Выбрать модель", onClick = onPickModel),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             com.ccwatchdog.presentation.theme.ReliefText(
