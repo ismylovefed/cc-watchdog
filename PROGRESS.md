@@ -67,7 +67,8 @@ docs/research/can-vag-research-2026-10-23.md (шина CAN, группы VCDS, T
 - `vag/Tp20GroupReader.request`: на пустой ответ — сразу A1 (ответ на пропущенную проверку канала), затем повтор того же кадра с тем же номером, одно прослушивание A3 — и только потом канал заново (4 попытки ≈ 0,7 с вместо 12 ≈ 2,2 с). Неполный ответ (часть кадров есть) — без изменений.
 - Тесты: `silentEcuAfterMissedChannelTestRecoversWithoutReopening` (блок терпеливо ждёт A1 — восстановление без переоткрытия, запрос повторён), `deafEcuReopensAfterFewTriesNotTwelve` (блок замолк насовсем — переоткрытие после одного A3). Имитация блока: `hiddenChannelTestAfter`, `patientWhileAwaitingA1`.
 - Неизвестно до машины: оживает ли реальный блок по A1 после чужого запроса (тогда пауза ≈ 0,4 с) или закрывает канал (тогда ≈ 2,3 с вместо 4). В журнале будет строка «TP2.0: блок молчит — A1 …».
-- Проверки: assembleDebug, testDebugUnitTest (229), lintDebug — OK. На машине не проверено. Сборка `logs/outbox/ccwatchdog-2026-11-07-2150.apk`.
+- `VagTest.onlyReadServicesAndAdapterRestored`: в список разрешённых кадров добавлен `A1 0F 8A FF 32 FF` (параметры тестера, транспорт TP2.0).
+- Проверки: assembleDebug, testDebugUnitTest (229), lintDebug — OK. На машине не проверено. Сборка `logs/outbox/ccwatchdog-2026-11-07-2150.apk` (владельцу не отправлена).
 
 ### 2026-11-07 21:00 — редизайн «Боковина шины»
 - Решение: impeccable concept-seed (режим Operate), две раздачи направлений (страница выбора + AskUserQuestion), выбран жребий «Боковина шины»; бриф с контрактом направления — `.impeccable/surfaces/om-ccwatchdog-presentation-appscaffold-kt-cae22455.md` (seed:c76e06b0a20f8c06). Финишный аудит рецензентом impeccable: fix-then-ship, правки 2–8 внесены (п. 1 — шапка «Приборов» — оставлены вкладки, решение владельца 29.10).

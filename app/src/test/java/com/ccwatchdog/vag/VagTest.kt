@@ -132,6 +132,8 @@ class VagTest {
             c.startsWith("22F1") || c.startsWith("1902") || c.matches(Regex("[0-9A-F]{2}C00010000301[0-9A-F]?")) ||
                 c.matches(Regex("A00F8AFF32FF[0-9A-F]?")) || c.matches(Regex("1000021A9B[0-9A-F]?")) ||
                 c.matches(Regex("B[0-9A-F][0-9A-F]?")) || c.matches(Regex("A3[0-9A-F]?")) || c == "A8" ||
+                // 07.11.2026: ответ A1 с параметрами тестера на пропущенную проверку канала молчащего блока (транспорт, не KWP)
+                c.matches(Regex("A10F8AFF32FF[0-9A-F]?")) ||
                 // 27.10.2026: ошибки по TP2.0 — KWP 18/13/17 и стандартная сессия 10 89 (последний кадр 1s LLLL …)
                 c.matches(Regex("1[0-9A-F]00(041802FF00|041800FF00|0113|0317FF00|021089)[0-9A-F]?"))
         })
