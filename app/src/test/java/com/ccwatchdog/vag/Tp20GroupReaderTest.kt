@@ -66,8 +66,15 @@ internal class FakeTp20Ecu(
         if (command.startsWith("AT")) return lines("OK")
         if (command.length == 4 && command.startsWith("01")) return obd(command) ?: AdapterResponse.NoData
         // Сырые кадры смешанного экрана: «02 01 pid 00…» (+цифра) → как обычный OBD; «03 22 hi lo 00…» → щиток.
-        if (command.startsWith("0201") && command.length >= 16) return obd("01" + command.substring(4, 6)) ?: AdapterResponse.NoData
-        if (command.startsWith("0322") && command.length >= 16) return lines("77E 04 62 " + command.substring(4, 6) + " " + command.substring(6, 8) + " 99 00 00 00")
+        if (command.startsWith("0201") && command.length >= 14) {
+            // Как Viecar: 8 байт + цифра не принимаются; 7 байт + цифра (15 знаков) — да.
+            if (command.length > 15) return AdapterResponse.Error("команда не распознана адаптером", "?")
+            return obd("01" + command.substring(4, 6)) ?: AdapterResponse.NoData
+        }
+        if (command.startsWith("0322") && command.length >= 14) {
+            if (command.length > 15) return AdapterResponse.Error("команда не распознана адаптером", "?")
+            return lines("77E 04 62 " + command.substring(4, 6) + " " + command.substring(6, 8) + " 99 00 00 00")
+        }
         var hex = command
         if (hex.length % 2 == 1) {
             if (!countDigit) return AdapterResponse.Error("команда не распознана адаптером", "?")

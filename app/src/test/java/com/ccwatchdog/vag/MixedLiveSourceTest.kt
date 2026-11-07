@@ -64,6 +64,8 @@ class MixedLiveSourceTest {
         assertTrue(s.subList(firstObd, s.size).contains("ATSH740") && s.subList(firstObd, s.size).contains("ATCRA300")) // заглушка открывает канал 740/300
         assertTrue("ATSH714" in s && "ATCRA77E" in s)
         assertEquals(1, s.count { it == "A8" })
+        // Кадры OBD/щитка — 7 байт + цифра (15 знаков), как принимает Viecar.
+        assertTrue(s.filter { it.startsWith("0201") || it.startsWith("0322") }.all { it.length == 15 })
         assertTrue(s.indexOf("A8") > s.lastIndexOf("0201"))
     }
 }

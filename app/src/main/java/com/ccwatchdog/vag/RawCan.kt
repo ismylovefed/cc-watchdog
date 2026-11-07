@@ -9,13 +9,23 @@ import com.ccwatchdog.obd.elm.AdapterResponse
  * ([Tp20GroupReader.aside]). Только чтение: сервисы 01 и 22.
  */
 object RawCan {
-    /** `01 pid` как кадр `02 01 pid 00 00 00 00 00`; ответ ELM с заголовком — тот же вид, что и при ATCAF1 (`7E8 03 41 0C ..`). */
-    suspend fun obd(proto: AdapterProtocol, pid: Int): AdapterResponse =
-        proto.send("0201%02X0000000000".format(pid) + "1", 1500, 0)
+    /**
+     * Кадр из 7 байт с цифрой числа ответов — как кадры TP2.0: 8 байт + цифра Viecar отвергает («?», журнал 07.11.2026
+     * 23:52:49). Если и 7 байт с цифрой не принял — 8 байт без цифры (ответ ждёт ATST). Переменная длина кадра
+     * (ATPBC001) — блок получает DLC 7; длину данных он берёт из PCI.
+     */
+    private suspend fun frame(proto: AdapterProtocol, hex14: String): AdapterResponse {
+        val r = proto.send(hex14 + "1", 1500, 0)
+        if (r is AdapterResponse.Error && r.message.contains("не распознана")) return proto.send(hex14 + "00", 1500, 0)
+        return r
+    }
 
-    /** `22 did` как кадр `03 22 hi lo 00 00 00 00`; null — нет ответа/отказ/не разобрано. Данные после `62 hi lo`. */
+    /** `01 pid` как кадр `02 01 pid 00 00 00 00`; ответ ELM с заголовком — тот же вид, что и при ATCAF1 (`7E8 03 41 0C ..`). */
+    suspend fun obd(proto: AdapterProtocol, pid: Int): AdapterResponse = frame(proto, "0201%02X00000000".format(pid))
+
+    /** `22 did` как кадр `03 22 hi lo 00 00 00`; null — нет ответа/отказ/не разобрано. Данные после `62 hi lo`. */
     suspend fun uds22(proto: AdapterProtocol, did: Int): IntArray? {
-        val r = proto.send("0322%04X00000000".format(did) + "1", 1500, 0) as? AdapterResponse.Lines ?: return null
+        val r = frame(proto, "0322%04X000000".format(did)) as? AdapterResponse.Lines ?: return null
         val hi = (did shr 8) and 0xFF
         val lo = did and 0xFF
         for (line in r.lines) {
