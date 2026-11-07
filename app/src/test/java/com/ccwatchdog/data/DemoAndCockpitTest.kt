@@ -78,8 +78,13 @@ class DemoAndCockpitTest {
             val g = carGeometry(m)
             val b = g.body.getBounds()
             assertTrue("${m.name} $b", b.left >= 0f && b.right <= 1000f && b.top >= 0f && b.bottom <= 340f)
-            assertTrue(m.name, !g.glass.isEmpty && !g.details.isEmpty && g.wheels.size == 2)
-            assertTrue(m.name, com.ccwatchdog.presentation.components.CarOutlines.ALL.containsKey(m.name))
+            if (g.art != null) {
+                // Трассировка чертежа (CarArt): графика одним путём, внешний контур внутри сетки.
+                assertTrue(m.name, !g.art!!.isEmpty && g.wheels.isEmpty())
+            } else {
+                assertTrue(m.name, !g.glass.isEmpty && !g.details.isEmpty && g.wheels.size == 2)
+                assertTrue(m.name, com.ccwatchdog.presentation.components.CarOutlines.ALL.containsKey(m.name))
+            }
         }
     }
 

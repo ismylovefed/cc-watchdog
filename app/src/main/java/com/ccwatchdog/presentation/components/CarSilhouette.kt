@@ -33,13 +33,24 @@ private const val GRID_W = 1000f
 private const val GRID_H = 340f
 private const val GROUND = 330f
 
-/** Разобранные контуры модели: кузов, стёкла, детали (швы, ручки, зеркало, фары, фонарь, лючок). */
-class CarGeometry(val body: Path, val glass: Path, val details: Path, val wheels: List<Offset>, val wheelR: Float, val head: Offset, val tail: Offset)
+/**
+ * Разобранные контуры модели: кузов, стёкла, детали (швы, ручки, зеркало, фары, фонарь, лючок).
+ * [art] — трассированная с чертежа линейная графика 1:1 (одним путём, even-odd); тогда [body] — её внешний контур,
+ * а стёкла, детали и колёса уже внутри [art].
+ */
+class CarGeometry(
+    val body: Path, val glass: Path, val details: Path, val wheels: List<Offset>, val wheelR: Float, val head: Offset, val tail: Offset,
+    val art: Path? = null,
+)
 
-/** Контуры по модели — срисованы с чертежей и сгенерированы `tools/cars.py` ([CarOutlines]). */
+/** Контуры по модели: трассировка чертежа ([CarArt], `tools/trace.py`) или генератор по пропорциям ([CarOutlines], `tools/cars.py`). */
 fun carGeometry(model: CarModel): CarGeometry {
-    val o = CarOutlines.ALL[model.name] ?: CarOutlines.ALL.getValue(CarModel.PASSAT_CC.name)
     fun parse(d: String) = PathParser().parsePathString(d).toPath()
+    CarArt.ALL[model.name]?.let { a ->
+        val art = parse(a.art).apply { fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd }
+        return CarGeometry(parse(a.outer), Path(), Path(), emptyList(), 0f, Offset(a.head.first, a.head.second), Offset(a.tail.first, a.tail.second), art)
+    }
+    val o = CarOutlines.ALL[model.name] ?: CarOutlines.ALL.getValue(CarModel.PASSAT_CC.name)
     return CarGeometry(
         parse(o.body), parse(o.glass), parse(o.details),
         o.wheels.map { Offset(it.first, it.second) }, o.wheelR, Offset(o.head.first, o.head.second), Offset(o.tail.first, o.tail.second),
@@ -94,6 +105,11 @@ fun CarSilhouette(model: CarModel, active: Boolean, modifier: Modifier = Modifie
                     )
                     drawOval(Brush.radialGradient(listOf(live.copy(alpha = 0.16f * g), Color.Transparent), Offset(500f, GROUND), 450f), Offset(60f, GROUND - 28f), Size(880f, 56f))
                 }
+                if (geo.art != null) {
+                    // Линейная графика с чертежа: лёгкая заливка кузова, затем сами линии (светлеют при подключении).
+                    drawPath(geo.body, Brush.verticalGradient(listOf(tone.copy(alpha = 0.06f + 0.05f * p), Color.Transparent), 0f, GROUND))
+                    drawPath(geo.art, lerp(base, live, 0.35f + 0.65f * p))
+                } else {
                 // Кузов: лёгкая заливка сверху вниз, контур.
                 drawPath(geo.body, Brush.verticalGradient(listOf(tone.copy(alpha = 0.07f + 0.06f * p), Color.Transparent), 0f, GROUND - geo.wheelR * 0.5f))
                 drawPath(geo.body, base.copy(alpha = 1f - 0.55f * p), style = main)
@@ -101,6 +117,7 @@ fun CarSilhouette(model: CarModel, active: Boolean, modifier: Modifier = Modifie
                 drawPath(geo.glass, tone.copy(alpha = 0.10f + 0.06f * p))
                 drawPath(geo.glass, tone.copy(alpha = 0.75f), style = thin)
                 drawPath(geo.details, detail, style = thin)
+                }
                 for (w in geo.wheels) {
                     val r = geo.wheelR
                     drawCircle(tone, radius = r, center = w, style = Stroke(2.2.dp.toPx() / k))
