@@ -73,9 +73,13 @@ class DemoAndCockpitTest {
     }
 
     @Test fun silhouettesFitTheGrid() {
+        // Контуры из tools/cars.py: сетка 1000×340, земля 330; у каждой модели свой контур, стёкла и детали не пустые.
         CarModel.entries.forEach { m ->
-            val b = carGeometry(m.spec).body.getBounds()
-            assertTrue("${m.name} $b", b.left >= -0.5f && b.right <= 200.5f && b.top >= 0f && b.bottom <= 56f)
+            val g = carGeometry(m)
+            val b = g.body.getBounds()
+            assertTrue("${m.name} $b", b.left >= 0f && b.right <= 1000f && b.top >= 0f && b.bottom <= 340f)
+            assertTrue(m.name, !g.glass.isEmpty && !g.details.isEmpty && g.wheels.size == 2)
+            assertTrue(m.name, com.ccwatchdog.presentation.components.CarOutlines.ALL.containsKey(m.name))
         }
     }
 
