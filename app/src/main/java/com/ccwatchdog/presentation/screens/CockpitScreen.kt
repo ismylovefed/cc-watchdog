@@ -164,7 +164,7 @@ private fun Classic(d: CockpitData) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val narrow = maxWidth < 560.dp
         val centerW = if (narrow) 0.dp else 170.dp
-        val dial = minOf(if (narrow) maxWidth / 2 - 6.dp else (maxWidth - centerW) / 2 - 8.dp, if (narrow) maxHeight * 0.55f else maxHeight)
+        val dial = maxOf(0.dp, minOf(if (narrow) maxWidth / 2 - 6.dp else (maxWidth - centerW) / 2 - 8.dp, if (narrow) maxHeight * 0.55f else maxHeight))
         val rpmF = rememberNeedle(d.rpm?.let { (it / RPM_MAX).toFloat().coerceIn(0f, 1f) }, "cockpit:classic:rpm")
         val spdF = rememberNeedle(d.speed?.let { (it / SPEED_MAX).toFloat().coerceIn(0f, 1f) }, "cockpit:classic:speed")
         val dials: @Composable () -> Unit = {

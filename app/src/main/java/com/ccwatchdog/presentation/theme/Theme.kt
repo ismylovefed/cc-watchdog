@@ -1,8 +1,6 @@
 package com.ccwatchdog.presentation.theme
 
 import android.content.SharedPreferences
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -11,7 +9,6 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -24,21 +21,22 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Цветовая тема — подсветка щитка (DESIGN.md → Цвет). Мир один — «ночная приборная панель»: графит и светящаяся
- * информация; темы меняют цвет подсветки и оттенок графита. Логотипов и фирменных знаков нет — только цвет.
- * Цвет статуса никогда не совпадает с цветом подсветки: в «Audi» ошибка — оранжевая, в «Škoda» «проверено» — бирюзовое.
+ * Мир «Боковина шины» (DESIGN.md): матовая резина и выпуклая маркировка. Рельеф кодирует правду —
+ * живое значение выступает над поверхностью, устаревшее утоплено в неё. Статус — точка балансировки:
+ * белая (проверено), жёлтая (не проверено), красная (ошибка). Один цвет действия — мел — только на том,
+ * что можно нажать. Оранжевого и янтаря в мире нет.
  */
 @Immutable
 data class Palette(
     val id: String,
     val title: String,
     val hint: String,
-    /** Хром: выбранный раздел, кнопки, переключатели. */
+    /** Мел: кнопки, переключатели, выбранный раздел — всё, что можно нажать. */
     val primary: Color,
     val onPrimary: Color,
     val primaryContainer: Color,
     val onPrimaryContainer: Color,
-    /** Живое значение: числа и дуги приборов. */
+    /** Выпуклая маркировка: живые числа и дуги. */
     val live: Color,
     val ok: Color,
     val unverified: Color,
@@ -53,42 +51,21 @@ data class Palette(
 )
 
 object Palettes {
-    val AMBER = Palette(
-        "amber", "Янтарь", "Тёплая подсветка, по умолчанию",
-        primary = Color(0xFFFFB547), onPrimary = Color(0xFF241600), primaryContainer = Color(0xFF3A2A0E), onPrimaryContainer = Color(0xFFFFDDA8),
-        live = Color(0xFFFFB547), ok = Color(0xFF5FD38D), unverified = Color(0xFF8E9BFF), error = Color(0xFFFF6B5E),
-        background = Color(0xFF0B0D10), surface = Color(0xFF12151A), container = Color(0xFF181C22), containerHigh = Color(0xFF20252D),
-        containerHighest = Color(0xFF272D36), outline = Color(0xFF2C323B), outlineVariant = Color(0xFF22272E),
+    val RUBBER = Palette(
+        "rubber", "Резина", "Матовая резина, светлая маркировка",
+        primary = Color(0xFF3FA9F5), onPrimary = Color(0xFF04213A), primaryContainer = Color(0xFF16344D), onPrimaryContainer = Color(0xFFBEE3FF),
+        live = Color(0xFFE6E8E3), ok = Color(0xFFE6E8E3), unverified = Color(0xFFFFD400), error = Color(0xFFF0433A),
+        background = Color(0xFF141412), surface = Color(0xFF181816), container = Color(0xFF1C1C19), containerHigh = Color(0xFF22221F),
+        containerHighest = Color(0xFF2A2A27), outline = Color(0xFF33332F), outlineVariant = Color(0xFF262623),
     )
-    val VW = Palette(
-        "vw", "Volkswagen", "Синяя подсветка, холодный графит",
-        primary = Color(0xFF4DA6FF), onPrimary = Color(0xFF001A33), primaryContainer = Color(0xFF0E2A47), onPrimaryContainer = Color(0xFFCFE5FF),
-        live = Color(0xFF6CC0FF), ok = Color(0xFF5FD38D), unverified = Color(0xFFB79CFF), error = Color(0xFFFF6B5E),
-        background = Color(0xFF080B11), surface = Color(0xFF0F141C), container = Color(0xFF151B25), containerHigh = Color(0xFF1D2531),
-        containerHighest = Color(0xFF243041), outline = Color(0xFF2A3546), outlineVariant = Color(0xFF1E2633),
-    )
-    val AUDI = Palette(
-        "audi", "Audi", "Белые цифры, красные акценты",
-        primary = Color(0xFFE8362D), onPrimary = Color(0xFF1F0302), primaryContainer = Color(0xFF3A1210), onPrimaryContainer = Color(0xFFFFD6D2),
-        live = Color(0xFFF2F2F0), ok = Color(0xFF5FD38D), unverified = Color(0xFF8E9BFF), error = Color(0xFFFF9F43),
-        background = Color(0xFF09090A), surface = Color(0xFF111113), container = Color(0xFF18181B), containerHigh = Color(0xFF212125),
-        containerHighest = Color(0xFF29292E), outline = Color(0xFF333339), outlineVariant = Color(0xFF232327),
-    )
-    val SKODA = Palette(
-        "skoda", "Škoda", "Зелёная подсветка, графит с зеленью",
-        primary = Color(0xFF78FAAE), onPrimary = Color(0xFF00210F), primaryContainer = Color(0xFF0F3324), onPrimaryContainer = Color(0xFFC9FFE0),
-        live = Color(0xFF78FAAE), ok = Color(0xFF5CC8FF), unverified = Color(0xFFB79CFF), error = Color(0xFFFF6B5E),
-        background = Color(0xFF080D0B), surface = Color(0xFF0F1613), container = Color(0xFF151D19), containerHigh = Color(0xFF1C2621),
-        containerHighest = Color(0xFF23302A), outline = Color(0xFF2A3A32), outlineVariant = Color(0xFF1E2923),
-    )
-    val ALL = listOf(AMBER, VW, AUDI, SKODA)
-    fun byId(id: String?) = ALL.firstOrNull { it.id == id } ?: AMBER
+    val ALL = listOf(RUBBER)
+    fun byId(id: String?) = ALL.firstOrNull { it.id == id } ?: RUBBER
 }
 
 /** Стиль экрана «Панель» — как виды цифрового щитка VAG. */
 enum class CockpitStyle(val title: String) { CLASSIC("Классика"), PROGRESSIVE("Прогрессив"), SPORT("Спорт"), MINIMAL("Минимум") }
 
-/** Выбор темы и стиля панели (prefs «behavior», ключи theme, cockpit). */
+/** Выбор стиля панели (prefs «behavior», ключ cockpit). Палитра одна; ключ theme остаётся для совместимости. */
 class ThemeStore(private val prefs: SharedPreferences) {
     private val _p = MutableStateFlow(Palettes.byId(prefs.getString("theme", null)))
     val palette: StateFlow<Palette> = _p
@@ -106,21 +83,39 @@ class ThemeStore(private val prefs: SharedPreferences) {
     }
 }
 
+/** Цвета резины и маркировки, которых нет в схеме Material. */
+@Immutable
+data class Rubber(
+    /** Утопленная маркировка — темнее резины. */
+    val sunk: Color = Color(0xFF5C5E58),
+    /** Блик кромки (свет сверху-слева). */
+    val highlight: Color = Color(0x2EFFFFFF),
+    /** Тень кромки (снизу-справа). */
+    val shadow: Color = Color(0xE6000000),
+    /** Второстепенная маркировка: подписи, коды. */
+    val dim: Color = Color(0xFF8A8D88),
+)
+
+val LocalRubber = staticCompositionLocalOf { Rubber() }
+
+/** Демо-режим: значения — расчёт, точки балансировки жёлтые, даже у «проверенных» PID. */
+val LocalDemoMode = staticCompositionLocalOf { false }
+
 private fun scheme(p: Palette) = darkColorScheme(
     primary = p.primary,
     onPrimary = p.onPrimary,
     primaryContainer = p.primaryContainer,
     onPrimaryContainer = p.onPrimaryContainer,
-    secondary = Color(0xFF9AA3AE),
+    secondary = Color(0xFF8A8D88),
     onSecondary = p.background,
     secondaryContainer = p.containerHigh,
-    onSecondaryContainer = Color(0xFFE8EAED),
+    onSecondaryContainer = Color(0xFFD9DBD6),
     background = p.background,
-    onBackground = Color(0xFFE8EAED),
+    onBackground = Color(0xFFD9DBD6),
     surface = p.surface,
-    onSurface = Color(0xFFE8EAED),
+    onSurface = Color(0xFFD9DBD6),
     surfaceVariant = p.container,
-    onSurfaceVariant = Color(0xFF9AA3AE),
+    onSurfaceVariant = Color(0xFF8A8D88),
     surfaceContainerLowest = p.background,
     surfaceContainerLow = p.surface,
     surfaceContainer = p.container,
@@ -130,85 +125,61 @@ private fun scheme(p: Palette) = darkColorScheme(
     outlineVariant = p.outlineVariant,
     error = p.error,
     onError = Color(0xFF2B0603),
-    errorContainer = p.error.copy(alpha = 0.22f).compositeOverDark(p.surface),
-    onErrorContainer = Color(0xFFFFE2DC),
+    errorContainer = Color(0xFF3A1A17),
+    onErrorContainer = Color(0xFFFFD6D2),
 )
 
-private fun Color.compositeOverDark(bg: Color) = Color(
-    red = red * alpha + bg.red * (1 - alpha),
-    green = green * alpha + bg.green * (1 - alpha),
-    blue = blue * alpha + bg.blue * (1 - alpha),
-)
-
-/** Цвета статусов проверки — первичный элемент интерфейса. */
+/** Цвета статусов проверки — первичный элемент интерфейса (точки балансировки). */
 @Immutable
 data class StatusColors(
-    val ok: Color = Palettes.AMBER.ok,
-    val unverified: Color = Palettes.AMBER.unverified,
-    val unsupported: Color = Color(0xFF6B7480),
-    val error: Color = Palettes.AMBER.error,
-    val live: Color = Palettes.AMBER.live,
+    val ok: Color = Palettes.RUBBER.ok,
+    val unverified: Color = Palettes.RUBBER.unverified,
+    val unsupported: Color = Color(0xFF6B6E69),
+    val error: Color = Palettes.RUBBER.error,
+    val live: Color = Palettes.RUBBER.live,
 )
 
 val LocalStatusColors = staticCompositionLocalOf { StatusColors() }
 
-// IBM Plex Sans: технический характер и полноценная кириллица.
-private val Plex = FontFamily(
-    Font(R.font.plex_regular, FontWeight.Normal),
-    Font(R.font.plex_medium, FontWeight.Medium),
-    Font(R.font.plex_semibold, FontWeight.SemiBold),
+// Exo 2: индустриальный гротеск с полной кириллицей — интерфейс.
+val Exo = FontFamily(
+    Font(R.font.exo2_regular, FontWeight.Normal),
+    Font(R.font.exo2_medium, FontWeight.Medium),
+    Font(R.font.exo2_semibold, FontWeight.SemiBold),
+    Font(R.font.exo2_bold, FontWeight.Bold),
 )
 
-/** Цифры приборов: IBM Plex Sans Condensed. */
-val GaugeFont = FontFamily(
-    Font(R.font.plex_condensed_medium, FontWeight.Medium),
-    Font(R.font.plex_condensed_semibold, FontWeight.SemiBold),
-)
+/** Маркировка: Russo One — широкие литеры боковины, числа приборов и заголовки. */
+val GaugeFont = FontFamily(Font(R.font.russo_one, FontWeight.Normal))
 
-private fun style(size: Int, line: Int, weight: FontWeight, tracking: Double = 0.0, family: FontFamily = Plex) =
+private fun style(size: Int, line: Int, weight: FontWeight, tracking: Double = 0.0, family: FontFamily = Exo) =
     TextStyle(fontFamily = family, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = tracking.sp)
 
 private val AppTypography = Typography(
-    displayLarge = style(72, 76, FontWeight.SemiBold, -1.0, GaugeFont),
-    displayMedium = style(56, 60, FontWeight.SemiBold, -0.5, GaugeFont),
-    displaySmall = style(40, 44, FontWeight.SemiBold, 0.0, GaugeFont),
-    headlineLarge = style(32, 38, FontWeight.SemiBold),
-    headlineMedium = style(28, 34, FontWeight.SemiBold),
-    headlineSmall = style(24, 30, FontWeight.SemiBold),
+    displayLarge = style(68, 72, FontWeight.Normal, 0.0, GaugeFont),
+    displayMedium = style(52, 56, FontWeight.Normal, 0.0, GaugeFont),
+    displaySmall = style(38, 42, FontWeight.Normal, 0.0, GaugeFont),
+    headlineLarge = style(30, 36, FontWeight.Normal, 1.2, GaugeFont),
+    headlineMedium = style(24, 30, FontWeight.Normal, 1.0, GaugeFont),
+    headlineSmall = style(20, 26, FontWeight.Normal, 0.8, GaugeFont),
     titleLarge = style(22, 28, FontWeight.SemiBold),
-    titleMedium = style(18, 24, FontWeight.Medium, 0.1),
-    titleSmall = style(16, 22, FontWeight.Medium, 0.1),
+    titleMedium = style(18, 24, FontWeight.SemiBold, 0.1),
+    titleSmall = style(16, 22, FontWeight.SemiBold, 0.1),
     bodyLarge = style(18, 26, FontWeight.Normal),
     bodyMedium = style(16, 22, FontWeight.Normal),
     bodySmall = style(14, 20, FontWeight.Normal),
-    labelLarge = style(16, 20, FontWeight.Medium, 0.2),
-    labelMedium = style(14, 18, FontWeight.Medium, 0.3),
-    labelSmall = style(12, 16, FontWeight.Medium, 0.4),
+    labelLarge = style(15, 20, FontWeight.SemiBold, 1.2),
+    labelMedium = style(13, 18, FontWeight.SemiBold, 1.2),
+    labelSmall = style(12, 16, FontWeight.Medium, 1.0),
 )
 
-/** Смена темы — плавный перелив подсветки (как регулировка подсветки щитка), не мгновенная подмена. */
 @Composable
-private fun animated(c: Color, label: String): Color =
-    animateColorAsState(c, tween(Motion.VIEW + 220, easing = Motion.Standard), label = label).value
-
-@Composable
-fun WatchdogTheme(palette: Palette = Palettes.AMBER, content: @Composable () -> Unit) {
-    val p = palette.copy(
-        primary = animated(palette.primary, "primary"),
-        onPrimary = animated(palette.onPrimary, "onPrimary"),
-        primaryContainer = animated(palette.primaryContainer, "primaryContainer"),
-        live = animated(palette.live, "live"),
-        ok = animated(palette.ok, "ok"),
-        error = animated(palette.error, "error"),
-        background = animated(palette.background, "background"),
-        surface = animated(palette.surface, "surface"),
-        container = animated(palette.container, "container"),
-        containerHigh = animated(palette.containerHigh, "containerHigh"),
-        containerHighest = animated(palette.containerHighest, "containerHighest"),
-        outline = animated(palette.outline, "outline"),
-    )
-    val s: ColorScheme = scheme(p)
-    CompositionLocalProvider(LocalStatusColors provides StatusColors(ok = p.ok, unverified = p.unverified, error = p.error, live = p.live)) {
+fun WatchdogTheme(palette: Palette = Palettes.RUBBER, content: @Composable () -> Unit) {
+    val s: ColorScheme = scheme(palette)
+    CompositionLocalProvider(
+        LocalStatusColors provides StatusColors(ok = palette.ok, unverified = palette.unverified, error = palette.error, live = palette.live),
+        LocalRubber provides Rubber(),
+    ) {
         MaterialTheme(colorScheme = s, typography = AppTypography) {
             CompositionLocalProvider(LocalContentColor provides s.onBackground, content = content)
         }

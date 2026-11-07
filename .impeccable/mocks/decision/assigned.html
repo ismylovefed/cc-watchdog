@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Синька — Приборы</title>
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Condensed:wght@600;700&family=Sofia+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0E2A4F;--bg2:#0B2342;--ink:#F2F6FB;--ink2:#9DB4D1;--line:rgba(242,246,251,.28);--line2:rgba(242,246,251,.12);--ok:#5FE3A1;--err:#FF5A5A;--unv:#FFD98A}
+*{box-sizing:border-box;margin:0}
+html,body{width:1000px;height:600px;overflow:hidden;background:var(--bg);color:var(--ink);font-family:"Sofia Sans",system-ui,sans-serif;font-size:15px}
+body{background-image:linear-gradient(var(--line2) 1px,transparent 1px),linear-gradient(90deg,var(--line2) 1px,transparent 1px),linear-gradient(rgba(242,246,251,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(242,246,251,.05) 1px,transparent 1px);background-size:80px 80px,80px 80px,16px 16px,16px 16px}
+.app{display:grid;grid-template-columns:96px 1fr;height:600px}
+.rail{border-right:1px solid var(--line);display:flex;flex-direction:column;padding:10px 0;background:rgba(11,35,66,.6)}
+.rail a{display:flex;flex-direction:column;align-items:center;gap:4px;padding:9px 0;color:var(--ink2);text-decoration:none;font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+.rail a i{width:26px;height:26px;border:1.5px solid currentColor;border-radius:4px;display:block}
+.rail a.on{color:var(--ink)}
+.rail a.on i{background:var(--ink);border-color:var(--ink)}
+.sheet{display:flex;flex-direction:column;padding:14px 18px 14px 18px;gap:12px}
+.frame{border:1px solid var(--line);height:100%;display:flex;flex-direction:column}
+.head{display:flex;align-items:baseline;gap:18px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.head h1{font-family:"Sofia Sans Condensed";font-weight:700;font-size:30px;letter-spacing:.06em;text-transform:uppercase}
+.head .meta{font-family:"JetBrains Mono";font-size:13px;color:var(--ink2);letter-spacing:.02em}
+.head .right{margin-left:auto;display:flex;gap:14px;align-items:center;font-family:"JetBrains Mono";font-size:13px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:6px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;flex:1}
+.tile{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:12px 16px 10px;position:relative;display:flex;flex-direction:column}
+.tile:nth-child(4n){border-right:0}
+.tile .t{font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink2);display:flex;justify-content:space-between}
+.tile .t code{font-family:"JetBrains Mono";font-size:11px;color:var(--ink2)}
+.tile .v{font-family:"Sofia Sans Condensed";font-weight:700;font-size:66px;line-height:1;margin-top:8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tile .v small{font-family:"Sofia Sans";font-weight:500;font-size:16px;color:var(--ink2);margin-left:8px}
+.dim{margin-top:auto;position:relative;height:30px}
+.dim .l{position:absolute;left:0;right:0;top:14px;height:1px;background:var(--ink)}
+.dim .l:before,.dim .l:after{content:"";position:absolute;top:-4px;border:4px solid transparent}
+.dim .l:before{left:-1px;border-right:7px solid var(--ink)}
+.dim .l:after{right:-1px;border-left:7px solid var(--ink)}
+.dim .m{position:absolute;top:6px;width:2px;height:17px;background:var(--ink)}
+.dim .a,.dim .b{position:absolute;top:18px;font-family:"JetBrains Mono";font-size:11px;color:var(--ink2)}
+.dim .b{right:0}
+.dim .z{position:absolute;top:14px;height:1px;background:var(--err)}
+.stale .v{color:var(--ink2);opacity:.75}
+.stale:after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(135deg,transparent 0 10px,rgba(242,246,251,.08) 10px 11px);pointer-events:none}
+.tag{position:absolute;right:16px;top:44px;font-family:"JetBrains Mono";font-size:11px;letter-spacing:.06em;padding:2px 6px;border:1px solid var(--unv);color:var(--unv)}
+.stamp{grid-column:3/5;border-bottom:0;padding:0;display:grid;grid-template-columns:1fr 1fr 1fr 1.2fr;grid-template-rows:1fr 1fr;font-family:"JetBrains Mono";font-size:12px}
+.stamp div{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:8px 12px;display:flex;flex-direction:column;justify-content:space-between}
+.stamp div:nth-child(4n){border-right:0}
+.stamp div:nth-child(n+5){border-bottom:0}
+.stamp b{font-family:"Sofia Sans Condensed";font-size:22px;letter-spacing:.04em;font-weight:700}
+.stamp span{color:var(--ink2);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.ok{color:var(--ok)}.err{color:var(--err)}
+.spark{height:36px;margin-top:auto;display:flex;align-items:flex-end;gap:3px}
+.spark i{flex:1;background:var(--ink);opacity:.9}
+</style></head><body>
+<div class="app">
+ <nav class="rail">
+  <a><i></i>Главная</a><a class="on"><i></i>Приборы</a><a><i></i>Диагн.</a><a><i></i>Кодир.</a><a><i></i>DSG</a><a><i></i>Поездки</a><a><i></i>Связь</a><a><i></i>Настр.</a>
+ </nav>
+ <main class="sheet"><div class="frame">
+  <div class="head"><h1>Приборы</h1><span class="meta">ЛИСТ 2 / 8 · PASSAT CC · CDAB · DQ200</span>
+   <div class="right"><span><i class="dot"></i>VIECAR · READY</span><span>14.1 V</span><span>19:28:41</span></div></div>
+  <div class="grid">
+   <div class="tile"><div class="t"><span>Обороты</span><code>OBD 0C</code></div><div class="v">2350<small>об/мин</small></div>
+    <div class="dim"><div class="l"></div><div class="z" style="left:86%;right:0"></div><div class="m" style="left:33%"></div><span class="a">0</span><span class="b">7000</span></div></div>
+   <div class="tile"><div class="t"><span>Скорость</span><code>OBD 0D</code></div><div class="v">64<small>км/ч</small></div>
+    <div class="dim"><div class="l"></div><div class="m" style="left:26%"></div><span class="a">0</span><span class="b">250</span></div></div>
+   <div class="tile"><div class="t"><span>Охл. жидкость</span><code>OBD 05</code></div><div class="v">88<small>°C</small></div>
+    <div class="dim"><div class="l"></div><div class="z" style="left:84%;right:0"></div><div class="m" style="left:59%"></div><span class="a">−40</span><span class="b">130</span></div></div>
+   <div class="tile"><div class="t"><span>Наддув</span><code>TP2.0 115.3</code></div><div class="v">0.42<small>бар</small></div>
+    <div class="dim"><div class="l"></div><div class="m" style="left:40%"></div><span class="a">−1.0</span><span class="b">1.5</span></div></div>
+   <div class="tile"><div class="t"><span>Нагрузка</span><code>OBD 04</code></div><div class="v">38<small>%</small></div>
+    <div class="dim"><div class="l"></div><div class="m" style="left:38%"></div><span class="a">0</span><span class="b">100</span></div></div>
+   <div class="tile stale"><div class="t"><span>Впускной воздух</span></div><span class="tag">НЕТ ОТВЕТА 9 с</span><div class="v">27<small>°C</small></div>
+    <div class="dim"><div class="l"></div><div class="m" style="left:38%"></div><span class="a">−40</span><span class="b">130</span></div></div>
+   <div class="tile stamp">
+    <div><span>Источник</span><b>OBD-II · 7E8</b></div><div><span>Проверено</span><b class="ok">12 / 14</b></div><div><span>Не проверено</span><b>2</b></div><div><span>Последний ответ ЭБУ</span><b>0.2 с назад</b></div>
+    <div><span>Поездка</span><b>00:41:12</b></div><div><span>Ошибки</span><b class="err">P1570</b></div><div><span>Угол опереж.</span><b>12.5°</b></div><div><span>Протокол</span><b>ISO 15765-4 · 500k</b></div>
+   </div>
+  </div>
+ </div></main>
+</div>
+</body></html>

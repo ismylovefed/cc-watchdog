@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Тёплое приложение — Приборы</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#1C1A17;--card:#2A2621;--card2:#332E28;--ink:#F1EBE2;--ink2:#A69E92;--act:#3FB68B;--err:#E05A4F}
+*{box-sizing:border-box;margin:0}
+html,body{width:1000px;height:600px;overflow:hidden;background:var(--bg);color:var(--ink);font-family:Manrope,system-ui,sans-serif;font-size:15px}
+.app{display:grid;grid-template-columns:96px 1fr;height:600px}
+.rail{display:flex;flex-direction:column;padding:12px 8px;gap:4px}
+.rail a{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 0;color:var(--ink2);font-size:12px;font-weight:500;border-radius:14px}
+.rail a i{width:26px;height:26px;border-radius:9px;border:2px solid currentColor;display:block}
+.rail a.on{color:var(--act);background:var(--card)}
+.page{padding:18px 22px;display:flex;flex-direction:column;gap:14px}
+.head{display:flex;align-items:center;gap:12px}
+.head h1{font-weight:700;font-size:26px}
+.head p{color:var(--ink2)}
+.head button{margin-left:auto;background:var(--act);color:#0B2A1F;border:0;border-radius:14px;padding:12px 18px;font:inherit;font-weight:700}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:1fr 1fr;gap:14px;flex:1}
+.card{background:var(--card);border-radius:20px;padding:16px 18px;display:flex;flex-direction:column}
+.card h2{font-size:15px;font-weight:600;color:var(--ink2)}
+.card .v{font-weight:700;font-size:62px;line-height:1;margin-top:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.card .v small{font-size:16px;font-weight:500;color:var(--ink2);margin-left:6px}
+.card p{margin-top:auto;color:var(--ink2);font-size:14px;line-height:1.4}
+.card p b{color:var(--ink);font-weight:600}
+.bar{height:8px;border-radius:4px;background:var(--card2);margin-top:10px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ink2);border-radius:4px}
+.stale .v{color:var(--ink2)}
+.alert{background:var(--card2);border:2px solid var(--err)}
+.alert .v{font-size:40px;margin-top:14px}
+.alert button{margin-top:auto;align-self:flex-start;border:2px solid var(--act);background:transparent;color:var(--act);border-radius:12px;padding:10px 14px;font:inherit;font-weight:600}
+</style></head><body>
+<div class="app">
+ <nav class="rail"><a><i></i>Главная</a><a class="on"><i></i>Приборы</a><a><i></i>Диагн.</a><a><i></i>Кодир.</a><a><i></i>DSG</a><a><i></i>Поездки</a><a><i></i>Связь</a><a><i></i>Настр.</a></nav>
+ <main class="page">
+  <div class="head"><h1>Приборы</h1><p>Адаптер подключён, 14,1 В · двигатель прогрет</p><button>Записывать поездку</button></div>
+  <div class="grid">
+   <div class="card"><h2>Обороты</h2><div class="v">2350<small>об/мин</small></div><p>Из блока двигателя по OBD-II. <b>Проверено.</b></p><div class="bar"><i style="width:34%"></i></div></div>
+   <div class="card"><h2>Скорость</h2><div class="v">64<small>км/ч</small></div><p>За поездку <b>18,4 км</b>, 41 минута.</p><div class="bar"><i style="width:26%"></i></div></div>
+   <div class="card"><h2>Охлаждающая жидкость</h2><div class="v">88<small>°C</small></div><p>В норме. Было холоднее <b>9 °C</b> на старте.</p><div class="bar"><i style="width:59%"></i></div></div>
+   <div class="card"><h2>Наддув</h2><div class="v">0,42<small>бар</small></div><p>Рассчитано из группы 115. <b>Ещё не сверено с машиной.</b></p><div class="bar"><i style="width:45%"></i></div></div>
+   <div class="card stale"><h2>Впускной воздух</h2><div class="v">27<small>°C</small></div><p>Блок не отвечает уже <b>9 секунд</b>, показано последнее.</p><div class="bar"><i style="width:38%;opacity:.4"></i></div></div>
+   <div class="card alert"><h2>Ошибка в блоке двигателя</h2><div class="v">P1570</div><p>05488 — блокировка двигателя, появляется изредка.</p><button>Открыть диагностику</button></div>
+  </div>
+ </main>
+</div>
+</body></html>

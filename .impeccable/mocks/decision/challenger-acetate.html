@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Цветные разделители — Приборы</title>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600&family=PT+Mono&display=swap" rel="stylesheet">
+<style>
+:root{--teal:#0D6E6E;--ultra:#2B4C9B;--grass:#4E7F2A;--violet:#6E3F9E;--sienna:#8B4A2B;--chrome:#C9A227;--milk:rgba(242,242,238,.9);--ink:#1C1F24;--ink2:#5C6470;--verm:#D23B1E}
+*{box-sizing:border-box;margin:0}
+html,body{width:1000px;height:600px;overflow:hidden;background:var(--teal);color:var(--ink);font-family:"Golos Text",system-ui,sans-serif;font-size:14px}
+.app{display:grid;grid-template-columns:110px 1fr;height:600px}
+.tabs{display:flex;flex-direction:column;padding:12px 0 12px 10px;gap:3px}
+.tabs a{display:flex;align-items:center;gap:8px;padding:0 10px;color:#fff;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;border-radius:6px 0 0 6px;height:52px;width:84px;opacity:.92}
+.tabs a i{width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.7);display:block;flex:none}
+.tabs a.on{width:100px;background:var(--teal);box-shadow:none;opacity:1}
+.tabs a.on i{background:#fff;border-color:#fff}
+.page{padding:16px 22px 16px 0;display:flex;flex-direction:column;gap:12px}
+.leaf{background:var(--milk);border-radius:4px;box-shadow:2px 3px 0 rgba(0,0,0,.25);padding:14px 18px;position:relative}
+.leaf:before,.leaf:after{content:"";position:absolute;left:-7px;width:14px;height:14px;border-radius:50%;background:var(--teal);box-shadow:inset 1px 1px 2px rgba(0,0,0,.4)}
+.leaf:before{top:14px}.leaf:after{bottom:14px}
+.head{display:flex;align-items:baseline;gap:14px}
+.head h1{font-weight:600;font-size:24px}
+.head .m{font-family:"PT Mono";font-size:12px;color:var(--ink2)}
+.head .r{margin-left:auto;font-family:"PT Mono";font-size:12px;color:var(--ink2)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;flex:1}
+.cell{display:flex;flex-direction:column;min-height:150px;padding:14px 16px}
+.cell h2{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink2);font-weight:600;display:flex;align-items:center;gap:8px}
+.cell h2 code{font-family:"PT Mono";margin-left:auto;font-size:11px;letter-spacing:0}
+.cell .v{font-weight:600;font-size:60px;line-height:1;margin-top:10px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cell .v small{font-size:14px;color:var(--ink2);font-weight:500;margin-left:6px}
+.hole{width:12px;height:12px;border-radius:50%;background:var(--teal);box-shadow:inset 1px 1px 2px rgba(0,0,0,.5);display:inline-block}
+.hinge{width:12px;height:12px;border-radius:50%;border:2px solid var(--ink2);display:inline-block}
+.scale{margin-top:auto;height:6px;background:rgba(0,0,0,.12);position:relative}.scale i{position:absolute;left:0;top:0;bottom:0;background:var(--ink)}
+.half{background:rgba(242,242,238,.6)}.half .v{color:var(--ink2)}
+.errata{background:var(--verm);color:#fff;transform:rotate(-1.2deg)}
+.errata h2,.errata .v small{color:rgba(255,255,255,.8)}.errata .v{font-size:40px;margin-top:16px}
+.errata p{margin-top:auto;font-size:13px}
+</style></head><body>
+<div class="app">
+ <nav class="tabs">
+  <a style="background:var(--sienna)"><i></i>Главная</a><a class="on"><i></i>Приборы</a><a style="background:var(--ultra)"><i></i>Диагн.</a><a style="background:var(--chrome)"><i></i>Кодир.</a><a style="background:var(--violet)"><i></i>DSG</a><a style="background:var(--grass)"><i></i>Поездки</a><a style="background:#3B6E8F"><i></i>Связь</a><a style="background:#5C6470"><i></i>Настр.</a>
+ </nav>
+ <main class="page">
+  <div class="leaf head"><h1>Приборы</h1><span class="m">PASSAT CC · CDAB · DQ200</span><span class="r">VIECAR READY · 14.1V · 19:28:41</span></div>
+  <div class="grid">
+   <div class="leaf cell"><h2><i class="hole"></i>Обороты<code>OBD 0C</code></h2><div class="v">2350<small>об/мин</small></div><div class="scale"><i style="width:34%"></i></div></div>
+   <div class="leaf cell"><h2><i class="hole"></i>Скорость<code>OBD 0D</code></h2><div class="v">64<small>км/ч</small></div><div class="scale"><i style="width:26%"></i></div></div>
+   <div class="leaf cell"><h2><i class="hole"></i>Охл. жидкость<code>OBD 05</code></h2><div class="v">88<small>°C</small></div><div class="scale"><i style="width:59%"></i></div></div>
+   <div class="leaf cell half"><h2><i class="hinge"></i>Наддув<code>TP2.0 115</code></h2><div class="v">0.42<small>бар</small></div><div class="scale"><i style="width:45%"></i></div></div>
+   <div class="leaf cell half"><h2><i class="hinge"></i>Впускной воздух<code>нет ответа 9 с</code></h2><div class="v">27<small>°C</small></div><div class="scale"><i style="width:38%"></i></div></div>
+   <div class="leaf cell errata"><h2>Исправление · 01 двигатель<code>TP2.0</code></h2><div class="v">P1570</div><p>05488 · блокировка двигателя · спорадическая · 19:27</p></div>
+  </div>
+ </main>
+</div>
+</body></html>

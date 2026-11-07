@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Боковина шины — Приборы</title>
+<link href="https://fonts.googleapis.com/css2?family=Russo+One&family=Exo+2:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#141412;--bg2:#1A1A17;--raise:#D9DBD6;--dim:#8A8D88;--sunk:#2A2A27;--yel:#FFD400;--red:#E3001B;--act:#3FA9F5}
+*{box-sizing:border-box;margin:0}
+html,body{width:1000px;height:600px;overflow:hidden;background:var(--bg);color:var(--raise);font-family:"Exo 2",system-ui,sans-serif;font-size:14px}
+body{background-image:radial-gradient(ellipse at 30% 0%,rgba(255,255,255,.04),transparent 60%)}
+.app{display:grid;grid-template-columns:100px 1fr;height:600px}
+.rail{display:flex;flex-direction:column;padding:10px 0;background:var(--bg2);box-shadow:inset -1px 0 0 rgba(255,255,255,.06)}
+.rail a{display:flex;flex-direction:column;align-items:center;gap:5px;padding:9px 0;color:var(--dim);font-size:11px;letter-spacing:.12em;text-transform:uppercase;font-weight:600;position:relative}
+.rail a i{width:26px;height:26px;border-radius:6px;display:block;background:var(--sunk);box-shadow:inset 1px 1px 1px rgba(0,0,0,.6),0 1px 0 rgba(255,255,255,.08)}
+.rail a.on{color:var(--raise)}
+.rail a.on i{background:#3A3B37;box-shadow:1px 1px 0 rgba(0,0,0,.7),-1px -1px 0 rgba(255,255,255,.14)}
+.rail a.on:before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;background:var(--act)}
+.page{display:flex;flex-direction:column;padding:16px 22px 12px}
+.mark{font-family:"Russo One";font-size:18px;letter-spacing:.14em;text-transform:uppercase;color:var(--raise);text-shadow:1px 1px 0 #000,-1px -1px 0 rgba(255,255,255,.12);display:flex;gap:22px;align-items:baseline}
+.mark small{font-family:"Exo 2";font-size:12px;letter-spacing:.16em;color:var(--dim);text-shadow:none}
+.mark .r{margin-left:auto;font-size:12px;font-family:"Exo 2";letter-spacing:.14em;display:flex;gap:14px;align-items:center}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block;vertical-align:middle;margin-right:6px;box-shadow:0 1px 0 rgba(255,255,255,.15),inset 0 -1px 1px rgba(0,0,0,.5)}
+.dot.w{background:var(--raise)}.dot.y{background:var(--yel)}.dot.r{background:var(--red)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:1fr 1fr;gap:14px;margin-top:14px;flex:1}
+.tile{border-radius:8px;padding:12px 16px;display:flex;flex-direction:column;background:var(--bg);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06),0 2px 0 rgba(0,0,0,.6)}
+.tile .t{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);display:flex;align-items:center;gap:8px}
+.tile .t code{font-family:"Exo 2";margin-left:auto;letter-spacing:.1em;color:var(--dim)}
+.tile .v{font-family:"Russo One";font-size:70px;line-height:1;margin-top:12px;color:var(--raise);text-shadow:2px 2px 0 #000,-1px -1px 0 rgba(255,255,255,.18);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tile .v small{font-family:"Exo 2";font-weight:500;font-size:15px;color:var(--dim);text-shadow:none;margin-left:8px;letter-spacing:.1em}
+.scale{margin-top:auto;height:14px;border-radius:7px;background:var(--sunk);box-shadow:inset 1px 2px 3px rgba(0,0,0,.8),0 1px 0 rgba(255,255,255,.07);position:relative;overflow:hidden}
+.scale i{position:absolute;left:0;top:0;bottom:0;background:var(--raise);border-radius:7px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.35)}
+.scale b{position:absolute;top:0;bottom:0;width:1px;background:rgba(0,0,0,.6)}
+.sunk .v{color:#0F0F0D;text-shadow:1px 1px 0 rgba(255,255,255,.12),-1px -1px 1px #000}
+.sunk .scale i{background:#3A3B37}
+.foot{margin-top:12px;font-family:"Russo One";font-size:12px;letter-spacing:.2em;text-transform:uppercase;color:var(--dim);text-shadow:1px 1px 0 #000;display:flex;gap:26px}
+.foot b{color:var(--raise);font-weight:400}
+</style></head><body>
+<div class="app">
+ <nav class="rail"><a><i></i>Главная</a><a class="on"><i></i>Приборы</a><a><i></i>Диагн.</a><a><i></i>Кодир.</a><a><i></i>DSG</a><a><i></i>Поездки</a><a><i></i>Связь</a><a><i></i>Настр.</a></nav>
+ <main class="page">
+  <div class="mark">Приборы <small>PASSAT CC · 1.8 TSI CDAB · DQ200</small><div class="r"><span><i class="dot w"></i>VIECAR READY</span><span>14.1 V</span><span>19:28:41</span></div></div>
+  <div class="grid">
+   <div class="tile"><div class="t"><i class="dot w"></i>Обороты<code>OBD 0C</code></div><div class="v">2350<small>об/мин</small></div><div class="scale"><i style="width:34%"></i><b style="left:86%"></b></div></div>
+   <div class="tile"><div class="t"><i class="dot w"></i>Скорость<code>OBD 0D</code></div><div class="v">64<small>км/ч</small></div><div class="scale"><i style="width:26%"></i></div></div>
+   <div class="tile"><div class="t"><i class="dot w"></i>Охл. жидкость<code>OBD 05</code></div><div class="v">88<small>°C</small></div><div class="scale"><i style="width:59%"></i><b style="left:84%"></b></div></div>
+   <div class="tile"><div class="t"><i class="dot y"></i>Наддув<code>TP2.0 115</code></div><div class="v">0.42<small>бар</small></div><div class="scale"><i style="width:45%"></i></div></div>
+   <div class="tile sunk"><div class="t"><i class="dot y"></i>Впускной воздух<code>нет ответа 9 с</code></div><div class="v">27<small>°C</small></div><div class="scale"><i style="width:38%"></i></div></div>
+   <div class="tile"><div class="t"><i class="dot r"></i>Ошибки<code>01 двигатель</code></div><div class="v" style="font-size:48px;margin-top:22px">P1570</div><div class="t" style="margin-top:8px">05488 · блокировка двигателя · спорадич.</div></div>
+  </div>
+  <div class="foot"><span>OBD-II · <b>7E8</b></span><span>ISO 15765-4 · <b>500K</b></span><span>Проверено <b>12/14</b></span><span>Поездка <b>00:41:12</b></span></div>
+ </main>
+</div>
+</body></html>

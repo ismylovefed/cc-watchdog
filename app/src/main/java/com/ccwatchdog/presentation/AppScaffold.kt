@@ -58,7 +58,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.ccwatchdog.presentation.theme.plate
+import com.ccwatchdog.presentation.theme.ReliefText
+import com.ccwatchdog.presentation.components.MarkingLine
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -110,25 +121,18 @@ private fun WideLayout(current: Destination, navigate: (Destination) -> Unit) {
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
+        // Rail — полоса резины: пункты утоплены, выбранный выступает и несёт мел-кромку слева.
+        NavigationRail(
+            containerColor = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.plate(androidx.compose.ui.graphics.RectangleShape, MaterialTheme.colorScheme.surface),
+        ) {
             // 8 разделов × 56 dp помещаются в высоту Teyes (≈500 dp); прокрутка — запас для меньших экранов.
             Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Destination.entries.forEach { d ->
-                    NavigationRailItem(
-                        selected = d == current,
-                        onClick = { navigate(d) },
-                        icon = { Icon(d.icon, contentDescription = null) },
-                        label = { Text(railLabel(d), style = MaterialTheme.typography.labelMedium, maxLines = 1) },
-                        modifier = Modifier.heightIn(min = 56.dp),
-                        colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                            indicatorColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    )
+                    RailItem(d, d == current) { navigate(d) }
                 }
             }
         }
@@ -146,9 +150,11 @@ private fun PhoneLayout(current: Destination, navigate: (Destination) -> Unit) {
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 val itemColors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimary,
-                    indicatorColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 barItems.forEach { d ->
                     NavigationBarItem(
@@ -189,6 +195,40 @@ private fun PhoneLayout(current: Destination, navigate: (Destination) -> Unit) {
     }
 }
 
+/** Пункт rail: 56 dp, чтобы все 8 разделов помещались в 500 dp Teyes; выбранный несёт мел-кромку слева. */
+@Composable
+private fun RailItem(d: Destination, selected: Boolean, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .width(80.dp)
+            .height(56.dp)
+            .drawBehind { if (selected) drawRect(chalk, topLeft = Offset(0f, 6.dp.toPx()), size = Size(3.dp.toPx(), size.height - 12.dp.toPx())) }
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        CompositionLocalProvider(LocalContentColor provides if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) {
+            RailGlyph(d.icon, selected)
+            Text(railLabel(d).uppercase(), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+    }
+}
+
+/** Пиктограмма раздела: утопленная площадка, у выбранного — выпуклая. */
+@Composable
+private fun RailGlyph(icon: ImageVector, selected: Boolean) {
+    val fill = if (selected) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.background
+    Box(
+        Modifier.size(32.dp).plate(androidx.compose.foundation.shape.RoundedCornerShape(7.dp), fill, raised = selected),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+    }
+}
+
+private val chalk = androidx.compose.ui.graphics.Color(0xFF3FA9F5)
+
 private fun railLabel(d: Destination) = when (d) {
     Destination.Trips -> "Поездки"
     Destination.Diagnostics -> "Диагн."
@@ -199,6 +239,9 @@ private fun railLabel(d: Destination) = when (d) {
 
 @Composable
 private fun Content(current: Destination, navigate: (Destination) -> Unit, compact: Boolean, modifier: Modifier) {
+    val app = LocalContext.current.applicationContext as WatchdogApp
+    val session by app.session.state.collectAsStateWithLifecycle()
+    val demo by app.demo.on.collectAsStateWithLifecycle()
     Column(modifier.fillMaxSize()) {
         com.ccwatchdog.presentation.screens.AlertBanner()
         // Приборам — вся высота: заголовок раздела там не нужен, вкладки экранов сами служат заголовком.
@@ -206,15 +249,12 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                current.title,
+            ReliefText(
+                current.title.uppercase(),
                 style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
-                maxLines = 1,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            val app = LocalContext.current.applicationContext as WatchdogApp
-            val session by app.session.state.collectAsStateWithLifecycle()
-            val demo by app.demo.on.collectAsStateWithLifecycle()
             // Демо всегда помечено: значения на экранах — расчёт, не машина.
             if (demo) com.ccwatchdog.presentation.components.StatusChip("ДЕМО", com.ccwatchdog.presentation.theme.LocalStatusColors.current.unverified, Modifier.padding(end = 8.dp))
             PhaseChip(session.phase, compact)
@@ -229,8 +269,10 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
                     .togetherWith(fadeOut(tween(Motion.FEEDBACK, easing = Motion.Exit)))
             },
             label = "screen",
+            modifier = Modifier.weight(1f),
         ) { d ->
             Box(Modifier.fillMaxSize()) {
+                CompositionLocalProvider(com.ccwatchdog.presentation.theme.LocalDemoMode provides demo) {
                 when (d) {
                     Destination.Home -> HomeScreen(onOpenConnection = { navigate(Destination.Connection) })
                     Destination.Gauges -> GaugesScreen(onOpenConnection = { navigate(Destination.Connection) })
@@ -241,7 +283,36 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
                     Destination.Connection -> ConnectionScreen()
                     Destination.Settings -> SettingsScreen()
                 }
+                }
             }
+        }
+        // Строка кода внизу листа, как на боковине: адаптер · протокол · напряжение · проверено. Только на широких
+        // экранах; «Приборам» — вся высота, там строки нет.
+        if (!compact && current != Destination.Gauges) {
+            val s = session
+            // Движок опроса создаётся только при живой связи — без адаптера счётчика нет.
+            val live = if (s.isLinkUp) app.liveData.state.collectAsStateWithLifecycle().value else com.ccwatchdog.obd.protocol.LiveState()
+            val parts = buildList {
+                add("Адаптер" to (s.adapterId?.substringBefore(' ')?.takeIf { it.isNotBlank() } ?: s.device?.name ?: "нет"))
+                add("" to when (s.phase) {
+                    com.ccwatchdog.obd.Phase.READY -> "ready"
+                    com.ccwatchdog.obd.Phase.NO_ECU -> "no ecu"
+                    com.ccwatchdog.obd.Phase.CONNECTING, com.ccwatchdog.obd.Phase.INITIALIZING -> "…"
+                    com.ccwatchdog.obd.Phase.FAILED -> "fail"
+                    com.ccwatchdog.obd.Phase.IDLE -> "idle"
+                })
+                s.protocol?.let { add("Протокол" to it.substringAfter(',').trim().ifBlank { it }) }
+                s.voltage?.let { add("U" to it) }
+                // Проверено N/M: сколько опрашиваемых значений получено с подтверждённой расшифровкой.
+                if (live.readings.isNotEmpty()) {
+                    val ok = live.readings.values.count { it.value != null && it.status == com.ccwatchdog.obd.protocol.ReadingStatus.OK && (com.ccwatchdog.obd.protocol.Pids.all[it.pid]?.verified ?: true) }
+                    add("Проверено" to "$ok/${live.readings.size}")
+                    live.readings.values.mapNotNull { it.valueAtMillis }.maxOrNull()?.let {
+                        add("Ответ" to java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(java.util.Date(it)))
+                    }
+                }
+            }
+            MarkingLine(parts, Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 10.dp))
         }
     }
 }
