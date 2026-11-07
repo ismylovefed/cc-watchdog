@@ -48,7 +48,11 @@ class Tp20GroupReader(
         // группы — только 01/02, ошибки — все блоки списка (проверка в read/readDtcs).
         require(address in VagModules.ALL.map { it.address }) { "блок %02X не разрешён".format(address) }
         // Номер протокола без «A» (автопоиск): иначе первый OBD-запрос после возврата уходит в SEARCHING… на 1,5 с.
-        val saved = (proto.send("ATDPN", 2000, 1) as? AdapterResponse.Lines)?.lines?.firstOrNull()?.trim()?.removePrefix("A")?.takeIf { it.matches(Regex("[0-9A-C]")) } ?: "6"
+        // «B» — это наш же TP2.0 (адаптер остался в нём после прошлого сеанса или обрыва): возвращать в него нельзя —
+        // OBD и UDS тогда получают только NO DATA (журналы 07.11.2026: 65 × ATSPB, приборы без данных после экрана
+        // откатов, перебор DID щитка пустой). Машина — ISO 15765-4 CAN 11/500 = протокол 6.
+        val saved = (proto.send("ATDPN", 2000, 1) as? AdapterResponse.Lines)?.lines?.firstOrNull()?.trim()?.removePrefix("A")
+            ?.takeIf { it.matches(Regex("[0-9AC]")) } ?: OBD_PROTOCOL
         this.address = address
         var opened = false
         try {
@@ -62,7 +66,16 @@ class Tp20GroupReader(
                 if (opened) runCatching { proto.send("A8", 2000, 0) }
                 // ATAR снимает фильтр ATCRA (VIECAR не знает «ATCRA» без аргумента — проверено 24.10.2026:
                 // фильтр оставался на 300, и опрос приборов получал NO DATA до переподключения).
-                for (c in listOf("ATCAF1", "ATCFC1", "ATAT1", "ATST32", "ATAR", "ATSP$saved")) runCatching { proto.send(c, 2000, 1) }
+                // Каждая команда возврата должна подтвердиться «OK»: после A8 адаптер может ещё печатать хвост шины
+                // (журнал 26.10.2026: «300 A8 STOPPED ?» на ATCAF1), и команда теряется — тогда повтор.
+                for (c in listOf("ATCAF1", "ATCFC1", "ATAT1", "ATST32", "ATAR", "ATSP$saved")) {
+                    repeat(2) { attempt ->
+                        val r = runCatching { proto.send(c, 2000, 1) }.getOrNull()
+                        val ok = (r as? AdapterResponse.Lines)?.lines?.any { it.contains("OK") } == true
+                        if (ok || r is AdapterResponse.Disconnected) return@repeat
+                        if (attempt == 1) log.info("TP2.0: адаптер не подтвердил $c при возврате (${r?.let { Tp20Client.rawText(it) } ?: "исключение"})")
+                    }
+                }
             }
         }
     }
@@ -434,6 +447,9 @@ class Tp20GroupReader(
     companion object {
         /** Настройка «Быстрое подтверждение TP2.0» — ставит WatchdogApp из [com.ccwatchdog.data.BehaviorStore]. */
         @Volatile var fastAckDefault = false
+
+        /** Протокол машины для возврата адаптера: ISO 15765-4 CAN 11/500 (подтверждено 22.10.2026, «A6»). */
+        const val OBD_PROTOCOL = "6"
 
         /** Максимум кадров в одном ответе адаптера (одна шестнадцатеричная цифра). */
         private const val BURST = 15

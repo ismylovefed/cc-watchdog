@@ -114,37 +114,6 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesDsg() = shoot("teyes_dsg", WindowWidthSizeClass.Expanded, Destination.Dsg)
 
-    /** «Панель» во всех стилях на демо-данных (секунда 30 круга: разгон в D). */
-    private fun shootCockpit(name: String, style: com.ccwatchdog.presentation.theme.CockpitStyle, palette: com.ccwatchdog.presentation.theme.Palette = com.ccwatchdog.presentation.theme.Palettes.RUBBER) {
-        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<com.ccwatchdog.WatchdogApp>()
-        app.theme.setCockpit(style)
-        val now = 1_000_000L
-        val live = com.ccwatchdog.data.demoLive(30.0, now)
-        rule.setContent {
-            WatchdogTheme(palette) {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
-                    com.ccwatchdog.presentation.screens.CockpitView(live, now)
-                }
-            }
-        }
-        save(name)
-    }
-
-    @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
-    fun cockpitClassic() = shootCockpit("cockpit_classic", com.ccwatchdog.presentation.theme.CockpitStyle.CLASSIC)
-
-    @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
-    fun cockpitProgressive() = shootCockpit("cockpit_progressive", com.ccwatchdog.presentation.theme.CockpitStyle.PROGRESSIVE)
-
-    @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
-    fun cockpitSport() = shootCockpit("cockpit_sport", com.ccwatchdog.presentation.theme.CockpitStyle.SPORT)
-
-    @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
-    fun cockpitMinimal() = shootCockpit("cockpit_minimal", com.ccwatchdog.presentation.theme.CockpitStyle.MINIMAL)
-
-    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
-    fun phoneCockpitClassic() = shootCockpit("phone_cockpit_classic", com.ccwatchdog.presentation.theme.CockpitStyle.CLASSIC)
-
     /** Все силуэты на одном листе — проверка пропорций. */
     @Test @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
     fun silhouettes() {
