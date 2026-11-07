@@ -85,6 +85,7 @@ fun GaugeTile(
     }
     val source = when {
         def.canId != null -> "CAN ${def.canId}"
+        def.did != null -> "ЩИТОК %04X".format(def.did)
         com.ccwatchdog.obd.protocol.TpPids.group(def.pid) != null ->
             "TP2.0 ${com.ccwatchdog.obd.protocol.TpPids.group(def.pid)}.${com.ccwatchdog.obd.protocol.TpPids.field(def.pid) + 1}"
         else -> "OBD %02X".format(def.pid)
