@@ -40,6 +40,12 @@ data class VagUi(
     val clearing: Int? = null,
     /** Итог последнего стирания по блокам — показывается на карточке. */
     val clearNotes: Map<Int, String> = emptyMap(),
+    /** Исследование DID щитка (блок 17, UDS 22): идёт, прогресс, последний отчёт. */
+    val probing: Boolean = false,
+    val probeProgress: String? = null,
+    val probeRange: String = "%04X–%04X".format(com.ccwatchdog.vag.DidProbe.DEFAULT_FROM, com.ccwatchdog.vag.DidProbe.DEFAULT_TO),
+    val probeReport: com.ccwatchdog.vag.DidProbeReport? = null,
+    val probeError: String? = null,
 )
 
 class VagViewModel(app: Application) : AndroidViewModel(app) {
@@ -94,6 +100,48 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                 error = if (rep.disconnected) "связь потеряна во время сканирования — результаты неполные" else null,
             )
         }
+    }
+
+    fun setProbeRange(text: String) { _ui.value = _ui.value.copy(probeRange = text) }
+
+    private var probeJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Исследование DID щитка (17): перебор `22 xxxx` в заданном диапазоне, только чтение (согласие владельца
+     * 07.11.2026). Цель — найти температуру масла (датчик G266 на щитке). Опрос приборов на это время приостановлен.
+     */
+    fun probeDids() {
+        val u = _ui.value
+        if (u.probing || u.scanning || wa.session.state.value.phase != Phase.READY) return
+        val range = com.ccwatchdog.vag.DidProbe.parseRange(u.probeRange)
+        if (range == null) {
+            _ui.value = u.copy(probeError = "диапазон — два шестнадцатеричных числа, например 2000–2FFF")
+            return
+        }
+        val module = VagModules.ALL.first { it.address == 0x17 }
+        probeJob = viewModelScope.launch {
+            _ui.value = _ui.value.copy(probing = true, probeProgress = "открытие…", probeError = null)
+            val rep = wa.liveData.exclusive { proto ->
+                com.ccwatchdog.vag.DidProbe(proto, wa.exchangeLog).probe(module, range.first, range.second) { did, hits ->
+                    _ui.value = _ui.value.copy(probeProgress = "DID %04X из %04X · ответили %d".format(did, range.second, hits))
+                }
+            }
+            _ui.value = _ui.value.copy(
+                probing = false, probeProgress = null, probeReport = rep ?: _ui.value.probeReport,
+                probeError = when {
+                    rep == null -> "нет связи с адаптером"
+                    rep.disconnected -> "связь потеряна — список неполный"
+                    rep.asked == 0 -> "адаптер не принял настройки UDS"
+                    else -> null
+                },
+            )
+        }
+    }
+
+    fun stopProbe() { probeJob?.cancel() }
+
+    fun probeReportText(): Pair<String, String>? = _ui.value.probeReport?.let {
+        "ccwatchdog-did17-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date(it.startedAt)) + ".txt" to com.ccwatchdog.vag.DidProbe.report(it)
     }
 
     /**

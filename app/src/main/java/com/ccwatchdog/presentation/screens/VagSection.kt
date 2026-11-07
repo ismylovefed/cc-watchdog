@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Memory
@@ -101,6 +102,8 @@ fun VagSection(ready: Boolean, onOpenConnection: () -> Unit, vm: VagViewModel = 
 
         GroupsSection(ready)
 
+        ProbePanel(ready, ui, vm)
+
         if (modules.isEmpty()) {
             Panel(Modifier.fillMaxWidth()) {
                 EmptyState(Icons.Outlined.Memory, "Блоки ещё не сканировались", "В списке %d блоков PQ46: ".format(VagModules.ALL.size) + VagModules.ALL.joinToString(", ") { "%02X".format(it.address) })
@@ -132,6 +135,60 @@ fun VagSection(ready: Boolean, onOpenConnection: () -> Unit, vm: VagViewModel = 
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Щиток 17 — поиск температуры масла: перебор DID сервисом 22 (только чтение, согласие владельца 07.11.2026).
+ * Результат — отчёт с сырыми байтами; масло определяется сверкой с показанием щитка.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProbePanel(ready: Boolean, ui: VagUi, vm: VagViewModel) {
+    val context = LocalContext.current
+    val c = LocalStatusColors.current
+    Panel(Modifier.fillMaxWidth()) {
+        Text("Щиток 17: где температура масла", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Датчик масла подключён к щитку, ЭБУ двигателя его не отдаёт (PID 5C не поддерживается, группы 134 нет). " +
+                "Перебираются DID щитка сервисом UDS 22 — только чтение. Запускать на прогретом двигателе, когда щиток показывает температуру масла: " +
+                "в отчёте будут все ответившие DID с байтами, а подсказки — формулы, дающие 20…150 °C. Диапазон 2000–2FFF — около 10 минут.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        androidx.compose.material3.OutlinedTextField(
+            value = ui.probeRange,
+            onValueChange = vm::setProbeRange,
+            label = { Text("Диапазон DID (hex)") },
+            singleLine = true,
+            enabled = !ui.probing,
+            modifier = Modifier.widthIn(max = 280.dp),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (ui.probing) {
+                OutlinedButton(onClick = vm::stopProbe, modifier = Modifier.heightIn(min = 56.dp)) { Text("Остановить") }
+            } else {
+                Button(onClick = vm::probeDids, enabled = ready && !ui.scanning, modifier = Modifier.heightIn(min = 56.dp)) { Text("Искать в щитке") }
+            }
+            OutlinedButton(
+                onClick = {
+                    val (name, text) = vm.probeReportText() ?: return@OutlinedButton
+                    runCatching { context.startActivity(ReportExporter.shareIntent(context, name, text, "text/plain", "Отправить отчёт DID")) }
+                        .onFailure {
+                            val msg = runCatching { "Сохранено: " + ReportExporter.saveToDownloads(context, name, text) }.getOrElse { e -> "Ошибка: ${e.message}" }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                },
+                enabled = ui.probeReport != null && !ui.probing,
+                modifier = Modifier.heightIn(min = 56.dp),
+            ) { Text("Отправить отчёт DID…") }
+        }
+        ui.probeProgress?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.live) }
+        ui.probeError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.error) }
+        ui.probeReport?.let { r ->
+            val ids = r.hits.take(12).joinToString(", ") { "%04X".format(it.did) } + (if (r.hits.size > 12) "…" else "")
+            Text("Опрошено ${r.asked}, ответили ${r.hits.size}" + (if (r.hits.isEmpty()) "" else ": $ids"), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
