@@ -30,6 +30,8 @@ object TpPids {
         def(GEARBOX, 22, 2, "Передача", "", 0, text = ::charText),
         def(GEARBOX, 22, 1, "Селектор", "", 0, text = ::charText),
         def(GEARBOX, 11, 1, "Масло коробки", "°C", 0),
+        // Группа 114.4 — скважность N75 (Ross-Tech 110–119, docs/research); на машине 24.10.2026 на ХХ: 2,0 % [21 FF 05]. Не сверено.
+        def(ENGINE, 114, 4, "Скважность N75", "%", 1, verified = false),
         def(ENGINE, 115, 3, "Наддув заданный", "мбар", 0),
         def(ENGINE, 115, 4, "Наддув фактический", "мбар", 0),
         def(ENGINE, 115, 1, "Обороты", "об/мин", 0),
@@ -88,7 +90,7 @@ object TpPids {
     }
 
     val RANGES = mapOf(
-        pid(11, 1) to -20.0..140.0,
+        pid(11, 1) to -20.0..140.0, pid(114, 4) to 0.0..100.0,
         pid(115, 3) to 0.0..2500.0, pid(115, 4) to 0.0..2500.0, pid(115, 1) to 0.0..7000.0,
         pid(3, 2) to 0.0..200.0,
         pid(115, BOOST_GAUGE) to -1.0..1.5, pid(115, BOOST_DEFICIT) to 0.0..800.0,
