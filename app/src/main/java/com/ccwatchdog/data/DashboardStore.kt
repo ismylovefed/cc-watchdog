@@ -63,6 +63,19 @@ class DashboardStore(private val prefs: SharedPreferences) {
         if (pages != _pages.value) save(pages)
     }
 
+    /** Экран «Щиток» (блок 17 по UDS, DID найдены 07.11.2026) — один раз; удалённый не возвращается. */
+    fun ensureClusterPage() {
+        if (prefs.getBoolean(KEY_CLUSTER_PAGE, false)) return
+        prefs.edit().putBoolean(KEY_CLUSTER_PAGE, true).apply()
+        if (_pages.value.none { it.ecu == com.ccwatchdog.obd.protocol.ClusterPids.ECU }) {
+            val g = listOf(
+                com.ccwatchdog.obd.protocol.ClusterPids.OIL to GaugeStyle.BAR, com.ccwatchdog.obd.protocol.ClusterPids.COOLANT to GaugeStyle.BAR,
+                com.ccwatchdog.obd.protocol.ClusterPids.T2270 to GaugeStyle.NUMBER, com.ccwatchdog.obd.protocol.ClusterPids.OUTSIDE to GaugeStyle.NUMBER,
+            ).map { (pid, st) -> GaugeConf(com.ccwatchdog.obd.protocol.ClusterPids.ECU, pid, st) }
+            save(_pages.value + DashPage(UUID.randomUUID().toString(), "Щиток", com.ccwatchdog.obd.protocol.ClusterPids.ECU, g))
+        }
+    }
+
     /** Экран «Шина CAN» с подтверждёнными сигналами — один раз (удалённый не возвращается). */
     fun ensureCanPage() {
         if (!prefs.getBoolean(KEY_CAN_PAGE, false)) {
@@ -169,6 +182,7 @@ class DashboardStore(private val prefs: SharedPreferences) {
         private const val KEY_KNOWN = "known_ecus"
         private const val KEY_CAN_PAGE = "can_page_added"
         private const val KEY_CAN_PAGE_V2 = "can_page_v2"
+        private const val KEY_CLUSTER_PAGE = "cluster_page"
         private const val KEY_TP_PAGES = "tp_pages"
         private const val KEY_TP_PAGES_V2 = "tp_pages_v2"
         private const val KEY_TP_PAGES_V3 = "tp_pages_v3"

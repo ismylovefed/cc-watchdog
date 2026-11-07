@@ -40,6 +40,8 @@ class WatchdogApp : Application() {
         crashes.install()
         liveData.start()
         com.ccwatchdog.vag.GroupLiveSource(appScope, liveData, exchangeLog).start()
+        com.ccwatchdog.vag.ClusterLiveSource(appScope, liveData, exchangeLog).start()
+        dashboards.ensureClusterPage()
         dashboards.ensureTpPages()
         alerts.start()
         appScope.launch { liveData.state.collect { peaks.update(it.readings) } }
