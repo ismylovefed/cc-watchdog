@@ -60,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.ccwatchdog.presentation.theme.plate
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -132,12 +133,15 @@ private fun VehicleHero(v: VehicleInfo, s: SessionState, demo: Boolean, onPickMo
             modifier = Modifier.fillMaxWidth().aspectRatio(4.2f).padding(horizontal = 8.dp).clickable(onClickLabel = "Выбрать модель", onClick = onPickModel),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
+            com.ccwatchdog.presentation.theme.ReliefText(
                 when {
                     v.chosenModel != null || d != null -> model.title
                     else -> "Автомобиль не определён"
-                },
+                }.uppercase(),
                 style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                relief = if (v.chosenModel != null || d != null) com.ccwatchdog.presentation.theme.Relief.RAISED else com.ccwatchdog.presentation.theme.Relief.SUNK,
+                maxLines = 2,
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = onPickModel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Модель") }
@@ -165,7 +169,7 @@ private fun VehicleHero(v: VehicleInfo, s: SessionState, demo: Boolean, onPickMo
             s.protocol?.takeIf { s.phase == Phase.READY }?.let { Tag(it.substringBefore(" (")) }
         }
         d?.let {
-            Text(it.vin, fontFamily = GaugeFont, style = MaterialTheme.typography.titleMedium, color = c.live)
+            com.ccwatchdog.presentation.theme.ReliefText(it.vin, MaterialTheme.typography.titleMedium.copy(fontFamily = GaugeFont, letterSpacing = androidx.compose.ui.unit.TextUnit(2f, androidx.compose.ui.unit.TextUnitType.Sp)))
             v.vinSource?.let { src -> Text("VIN: $src", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         v.ecus.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -220,8 +224,7 @@ private fun Tag(text: String) {
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .plate(RoundedCornerShape(6.dp), MaterialTheme.colorScheme.background, raised = false)
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }
@@ -264,7 +267,7 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, demo: Boolea
                     .size(148.dp)
                     .pressScale(src, 0.94f)
                     .clip(CircleShape)
-                    .background(ringColor.copy(alpha = 0.12f))
+                    .plate(CircleShape, MaterialTheme.colorScheme.surfaceContainerHighest, edge = 2.dp)
                     .clickable(interactionSource = src, indication = ripple(color = ringColor), enabled = !busy, onClick = onClick)
                     .drawBehind {
                         val w = 3.dp.toPx()

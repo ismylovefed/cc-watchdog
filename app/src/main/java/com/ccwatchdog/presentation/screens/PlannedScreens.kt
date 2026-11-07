@@ -132,69 +132,9 @@ fun CodingScreen() {
 @Composable
 fun SettingsScreen() {
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ThemePanel()
         BehaviorPanel()
         AlertSettingsPanel()
         OtherSettings()
-    }
-}
-
-/** Подсветка: четыре цветовые темы, у каждой — живой образец прибора в её цветах. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun ThemePanel() {
-    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.ccwatchdog.WatchdogApp
-    val current by app.theme.palette.collectAsStateWithLifecycle()
-    Panel(Modifier.fillMaxWidth()) {
-        Text("Подсветка", style = MaterialTheme.typography.titleLarge)
-        androidx.compose.foundation.layout.FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            maxItemsInEachRow = 4,
-        ) {
-            com.ccwatchdog.presentation.theme.Palettes.ALL.forEachIndexed { i, p ->
-                ThemeSwatch(p, p.id == current.id, Modifier.weight(1f).widthIn(min = 150.dp).riseIn(i)) { app.theme.set(p) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ThemeSwatch(p: com.ccwatchdog.presentation.theme.Palette, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val border by androidx.compose.animation.animateColorAsState(
-        if (selected) p.primary else p.outline, androidx.compose.animation.core.tween(com.ccwatchdog.presentation.theme.Motion.STATE), label = "swatch",
-    )
-    // Образец рисуется в цветах самой темы — видно, как она выглядит, до выбора.
-    Column(
-        modifier
-            .pressScale(src)
-            .clip(com.ccwatchdog.presentation.components.PanelShape)
-            .background(p.background)
-            .border(if (selected) 2.dp else 1.dp, border, com.ccwatchdog.presentation.components.PanelShape)
-            .clickable(interactionSource = src, indication = androidx.compose.material3.ripple(color = p.primary), onClick = onClick)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(56.dp)) {
-            val stroke = 7.dp.toPx()
-            val r = minOf(size.width / 2f - stroke, (size.height - stroke) / 1.5f)
-            val c = androidx.compose.ui.geometry.Offset(size.width / 2f, stroke / 2f + r)
-            val tl = androidx.compose.ui.geometry.Offset(c.x - r, c.y - r)
-            val s = androidx.compose.ui.geometry.Size(r * 2, r * 2)
-            val st = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            drawArc(p.containerHighest, 150f, 240f, false, tl, s, style = st)
-            drawArc(p.live.copy(alpha = 0.18f), 150f, 160f, false, tl, s, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke * 2.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
-            drawArc(p.live, 150f, 160f, false, tl, s, style = st)
-            drawCircle(p.primary, radius = stroke * 0.55f, center = androidx.compose.ui.geometry.Offset(size.width - stroke, size.height - stroke))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(p.title, style = MaterialTheme.typography.titleMedium, color = if (selected) p.primary else MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-            androidx.compose.animation.AnimatedVisibility(selected, enter = androidx.compose.animation.scaleIn() + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
-                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.CheckCircle, contentDescription = "выбрано", tint = p.primary)
-            }
-        }
-        Text(p.hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, minLines = 2, maxLines = 2)
     }
 }
 

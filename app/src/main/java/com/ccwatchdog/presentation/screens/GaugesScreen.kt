@@ -74,6 +74,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.ccwatchdog.presentation.theme.plate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -149,8 +150,8 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
             Tab(
                 selected = idx == 0,
                 onClick = { scope.launch { pager.animateScrollToPage(0) } },
-                text = { Text("Панель", style = MaterialTheme.typography.titleMedium) },
-                selectedContentColor = MaterialTheme.colorScheme.primary,
+                text = { Text("ПАНЕЛЬ", style = tabStyle()) },
+                selectedContentColor = MaterialTheme.colorScheme.onSurface,
                 unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.heightIn(min = 56.dp),
             )
@@ -158,8 +159,8 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
                 Tab(
                     selected = i + 1 == idx,
                     onClick = { scope.launch { pager.animateScrollToPage(i + 1) } },
-                    text = { Text(p.title, style = MaterialTheme.typography.titleMedium) },
-                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    text = { Text(p.title.uppercase(), style = tabStyle()) },
+                    selectedContentColor = MaterialTheme.colorScheme.onSurface,
                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.heightIn(min = 56.dp),
                 )
@@ -191,7 +192,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
         }
         if (session.phase != Phase.READY && session.phase != Phase.INITIALIZING) {
             Row(
-                Modifier.fillMaxWidth().clip(PanelShape).background(MaterialTheme.colorScheme.surfaceContainer).padding(start = 16.dp),
+                Modifier.fillMaxWidth().plate(PanelShape, MaterialTheme.colorScheme.surfaceContainer, raised = false).padding(start = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -225,6 +226,10 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
 }
 
 private fun gaugeKey(g: GaugeConf) = "${g.ecu}-${g.pid}"
+
+/** Вкладки экранов — маркировкой, как надписи на боковине. */
+@Composable
+private fun tabStyle() = MaterialTheme.typography.labelLarge.copy(fontFamily = com.ccwatchdog.presentation.theme.GaugeFont, letterSpacing = androidx.compose.ui.unit.TextUnit(1.5f, androidx.compose.ui.unit.TextUnitType.Sp))
 
 /**
  * Сетка приборов одного экрана. Долгое нажатие на прибор и перетаскивание — смена порядка;

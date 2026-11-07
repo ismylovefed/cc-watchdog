@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Автобан — Приборы</title>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600&family=Roboto:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--blue:#003E8A;--night:#0B2F6B;--bg:#061B3F;--w:#FFFFFF;--w2:#9FC3F5;--red:#E3001B;--frame:rgba(255,255,255,.85)}
+*{box-sizing:border-box;margin:0}
+html,body{width:1000px;height:600px;overflow:hidden;background:var(--bg);color:var(--w);font-family:Roboto,system-ui,sans-serif;font-size:14px}
+.app{display:grid;grid-template-columns:104px 1fr;height:600px}
+.rail{background:var(--blue);display:flex;flex-direction:column;padding:8px 6px;gap:4px}
+.rail a{display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 0;color:var(--w);font-family:Oswald;font-size:13px;letter-spacing:.04em;text-transform:uppercase;border-radius:4px;opacity:.78}
+.rail a i{width:28px;height:18px;display:block;position:relative}
+.rail a i:before{content:"";position:absolute;left:0;top:7px;width:18px;height:4px;background:var(--w)}
+.rail a i:after{content:"";position:absolute;left:12px;top:1px;border:8px solid transparent;border-left:10px solid var(--w)}
+.rail a.on{opacity:1;background:var(--w);color:var(--blue)}
+.rail a.on i:before{background:var(--blue)}.rail a.on i:after{border-left-color:var(--blue)}
+.page{padding:14px 18px;display:flex;flex-direction:column;gap:12px}
+.head{display:flex;align-items:center;gap:16px;background:var(--blue);border:3px solid var(--frame);border-radius:6px;padding:8px 16px}
+.head h1{font-family:Oswald;font-weight:600;font-size:30px;letter-spacing:.03em;text-transform:uppercase}
+.head .m{color:var(--w2);font-size:14px}
+.head .r{margin-left:auto;display:flex;gap:16px;font-family:Oswald;font-size:16px;align-items:center}
+.ok:before{content:"";display:inline-block;width:0;height:0;border:6px solid transparent;border-left:9px solid var(--w);margin-right:6px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:1fr 1fr;gap:12px;flex:1}
+.sign{background:var(--blue);border:3px solid var(--frame);border-radius:6px;padding:10px 14px;display:flex;flex-direction:column;position:relative}
+.sign .t{font-family:Oswald;font-size:15px;letter-spacing:.05em;text-transform:uppercase;display:flex;justify-content:space-between;color:var(--w)}
+.sign .t code{font-family:Roboto;font-size:12px;color:var(--w2);letter-spacing:.04em}
+.sign .v{font-family:Oswald;font-weight:600;font-size:76px;line-height:1;margin-top:4px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sign .v small{font-family:Roboto;font-weight:500;font-size:16px;color:var(--w2);margin-left:8px}
+.sign .dist{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;font-family:Oswald;font-size:18px;color:var(--w)}
+.sign .dist span{font-family:Roboto;font-size:12px;color:var(--w2);display:block;letter-spacing:.04em;text-transform:uppercase}
+.sign .dist b{font-weight:500;font-size:26px}
+.sign.night{background:var(--night);border-style:dashed;border-color:rgba(255,255,255,.45)}
+.sign.night .v{color:var(--w2)}
+.sign.err{background:var(--red);border-color:var(--w)}
+.sign.err .t code,.sign.err .dist span{color:rgba(255,255,255,.8)}
+.badge{position:absolute;right:12px;top:10px;font-family:Oswald;font-size:12px;letter-spacing:.08em;border:2px solid var(--w);padding:1px 7px;border-radius:3px;text-transform:uppercase}
+</style></head><body>
+<div class="app">
+ <nav class="rail"><a><i></i>Главная</a><a class="on"><i></i>Приборы</a><a><i></i>Диагн.</a><a><i></i>Кодир.</a><a><i></i>DSG</a><a><i></i>Поездки</a><a><i></i>Связь</a><a><i></i>Настр.</a></nav>
+ <main class="page">
+  <div class="head"><h1>Приборы</h1><span class="m">Passat CC · 1.8 TSI CDAB · DSG DQ200</span><div class="r"><span class="ok">VIECAR · Ready</span><span>14.1 V</span><span>19:28</span></div></div>
+  <div class="grid">
+   <div class="sign"><div class="t"><span>Обороты</span><code>OBD-II 0C</code></div><div class="v">2350<small>об/мин</small></div><div class="dist"><div><span>до отсечки 6500</span><b>4150</b></div><div><span>макс. за поездку</span><b>4620</b></div></div></div>
+   <div class="sign"><div class="t"><span>Скорость</span><code>OBD-II 0D</code></div><div class="v">64<small>км/ч</small></div><div class="dist"><div><span>поездка</span><b>18,4 км</b></div><div><span>время</span><b>41 мин</b></div></div></div>
+   <div class="sign"><div class="t"><span>Охл. жидкость</span><code>OBD-II 05</code></div><div class="v">88<small>°C</small></div><div class="dist"><div><span>до порога 120</span><b>32</b></div><div><span>мин / макс</span><b>9 / 91</b></div></div></div>
+   <div class="sign night"><div class="t"><span>Наддув</span><code>TP2.0 · 115</code></div><span class="badge">не проверено</span><div class="v">0.42<small>бар</small></div><div class="dist"><div><span>задано</span><b>0.45</b></div><div><span>недобор</span><b>−30 мбар</b></div></div></div>
+   <div class="sign night"><div class="t"><span>Впускной воздух</span><code>нет ответа</code></div><span class="badge">9 с назад</span><div class="v">27<small>°C</small></div><div class="dist"><div><span>последний ответ</span><b>19:28:32</b></div></div></div>
+   <div class="sign err"><div class="t"><span>Ошибка · 01 двигатель</span><code>TP2.0</code></div><div class="v" style="font-size:56px;margin-top:14px">P1570</div><div class="dist"><div><span>05488 · блокировка двигателя</span><b>спорадическая</b></div></div></div>
+  </div>
+ </main>
+</div>
+</body></html>

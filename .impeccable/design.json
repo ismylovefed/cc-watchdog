@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-07T00:00:00Z",
+  "title": "Design System: CC Watchdog",
+  "extensions": {
+    "colorMeta": {
+      "chalk": { "role": "primary", "displayName": "Мел", "canonical": "#3FA9F5", "tonalRamp": ["#04213A", "#0B3A5F", "#16344D", "#1F6A9E", "#3FA9F5", "#6FBFF8", "#9ED5FB", "#BEE3FF"] },
+      "marking-live": { "role": "neutral", "displayName": "Живая маркировка", "canonical": "#E6E8E3", "tonalRamp": ["#262623", "#33332F", "#5C5E58", "#8A8D88", "#B0B3AD", "#D9DBD6", "#E6E8E3", "#F4F5F2"] },
+      "marking-text": { "role": "neutral", "displayName": "Текст маркировки", "canonical": "#D9DBD6", "tonalRamp": ["#262623", "#33332F", "#5C5E58", "#8A8D88", "#B0B3AD", "#D9DBD6", "#E6E8E3", "#F4F5F2"] },
+      "marking-dim": { "role": "neutral", "displayName": "Тусклая маркировка", "canonical": "#8A8D88", "tonalRamp": ["#262623", "#33332F", "#5C5E58", "#6B6E69", "#8A8D88", "#B0B3AD", "#D9DBD6", "#E6E8E3"] },
+      "marking-sunk": { "role": "neutral", "displayName": "Утопленная маркировка", "canonical": "#5C5E58", "tonalRamp": ["#141412", "#1C1C19", "#2A2A27", "#33332F", "#5C5E58", "#6B6E69", "#8A8D88", "#B0B3AD"] },
+      "balance-unverified": { "role": "status", "displayName": "Балансировка — не проверено", "canonical": "#FFD400", "tonalRamp": ["#3A3000", "#5C4D00", "#8A7300", "#B89A00", "#FFD400", "#FFE04D", "#FFEB85", "#FFF5C2"] },
+      "balance-error": { "role": "status", "displayName": "Балансировка — ошибка", "canonical": "#F0433A", "tonalRamp": ["#2B0603", "#3A1A17", "#7A1F19", "#B32E26", "#F0433A", "#F5766F", "#F9A49F", "#FFD6D2"] },
+      "balance-unsupported": { "role": "status", "displayName": "Балансировка — не поддерживается", "canonical": "#6B6E69", "tonalRamp": ["#141412", "#1C1C19", "#2A2A27", "#33332F", "#5C5E58", "#6B6E69", "#8A8D88", "#B0B3AD"] },
+      "rubber-background": { "role": "neutral", "displayName": "Резина — фон", "canonical": "#141412", "tonalRamp": ["#141412", "#181816", "#1C1C19", "#22221F", "#2A2A27", "#33332F", "#5C5E58", "#8A8D88"] },
+      "rubber-surface": { "role": "neutral", "displayName": "Резина — rail и панель", "canonical": "#181816", "tonalRamp": ["#141412", "#181816", "#1C1C19", "#22221F", "#2A2A27", "#33332F", "#5C5E58", "#8A8D88"] },
+      "rubber-container": { "role": "neutral", "displayName": "Резина — пластина", "canonical": "#1C1C19", "tonalRamp": ["#141412", "#181816", "#1C1C19", "#22221F", "#2A2A27", "#33332F", "#5C5E58", "#8A8D88"] },
+      "rubber-container-high": { "role": "neutral", "displayName": "Резина — нажатое", "canonical": "#22221F", "tonalRamp": ["#141412", "#181816", "#1C1C19", "#22221F", "#2A2A27", "#33332F", "#5C5E58", "#8A8D88"] },
+      "rubber-container-highest": { "role": "neutral", "displayName": "Резина — дорожка канавки", "canonical": "#2A2A27", "tonalRamp": ["#141412", "#181816", "#1C1C19", "#22221F", "#2A2A27", "#33332F", "#5C5E58", "#8A8D88"] },
+      "rubber-outline": { "role": "neutral", "displayName": "Резина — разделитель", "canonical": "#33332F", "tonalRamp": ["#141412", "#181816", "#1C1C19", "#22221F", "#2A2A27", "#33332F", "#5C5E58", "#8A8D88"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Маркировка — число", "purpose": "Числа приборов Russo One с рельефом; displayLarge 68sp на «Панели», displayMedium 52sp на плитке, displaySmall 38sp компактно." },
+      "headline": { "displayName": "Маркировка — заголовок", "purpose": "Заголовки разделов и ScreenTitle капителью с рельефом RAISED; EmptyState — SUNK." },
+      "title": { "displayName": "Интерфейс — заголовок", "purpose": "Exo 2 SemiBold: пункты списка «Ещё», заголовки карточек." },
+      "body": { "displayName": "Интерфейс — текст", "purpose": "Exo 2 Regular: подзаголовки, пояснения, пустые состояния." },
+      "label": { "displayName": "Подписи", "purpose": "Exo 2 SemiBold капителью с разрядкой 1.2sp: подписи плиток, StatusChip; labelSmall 12sp — коды источника и подписи rail." }
+    },
+    "relief": [
+      { "name": "raised", "value": "shadow #000000 α0.90 offset +depth; highlight #FFFFFF α0.18 offset −depth/2 (≥0.8dp); depth = fontSize/34 clamped 1…2.2dp", "purpose": "Свежее значение, заголовки, строка-код." },
+      { "name": "sunk", "value": "highlight +depth; shadow −depth/2; text colour always #5C5E58", "purpose": "Устаревшее или отсутствующее значение, заголовок пустого состояния." },
+      { "name": "plate-edge", "value": "outline stroke 2×edge; top+left #FFFFFF α0.14, bottom+right #000000 α0.70; raised=false swaps sides; edge 1dp", "purpose": "Кромка любой площадки; единственный носитель глубины." },
+      { "name": "groove", "value": "track fill; top 2dp #000000 α0.80; bottom 1dp #FFFFFF α0.10; radius 7dp", "purpose": "Канавка шкалы 14dp." }
+    ],
+    "shadows": [],
+    "motion": [
+      { "name": "ease-arrive", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Появление, переходы разделов, стрелки." },
+      { "name": "ease-standard", "value": "cubic-bezier(0.2, 0, 0, 1)", "purpose": "Смена состояния Material 3, проход «зажигания», дыхание точки." },
+      { "name": "ease-exit", "value": "cubic-bezier(0.3, 0, 1, 1)", "purpose": "Уход старого раздела." },
+      { "name": "duration-feedback", "value": "120ms", "purpose": "Отклик нажатия, гашение старого раздела." },
+      { "name": "duration-state", "value": "240ms", "purpose": "Дуга и шкала следуют за значением." },
+      { "name": "duration-view", "value": "380ms", "purpose": "Смена раздела, перелив цвета статуса." },
+      { "name": "duration-sweep", "value": "560ms + 640ms", "purpose": "Проход «зажигания» до упора и обратно." },
+      { "name": "pulse-dot", "value": "700ms α 0.35↔1 reverse", "purpose": "Точка балансировки «дышит» только пока идёт процесс." }
+    ],
+    "breakpoints": [
+      { "name": "compact", "value": "<600dp", "purpose": "Телефон: нижняя панель 4 + «Ещё», без строки-кода." },
+      { "name": "wide", "value": "≥600dp", "purpose": "Teyes 833×500dp и планшет: rail 80dp, строка-код в подвале." }
+    ]
+  },
+  "components": [
+    {
+      "name": "Мел-кнопка",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Первичное действие (Подключить, Выдать разрешения). Единственное место мела как заливки.",
+      "html": "<button class=\"ds-btn-chalk\">Подключить</button>",
+      "css": ".ds-btn-chalk { background: #3FA9F5; color: #04213A; font-family: 'Exo 2', sans-serif; font-weight: 600; font-size: 15px; letter-spacing: 1.2px; min-height: 56px; padding: 0 24px; border: none; border-radius: 28px; transition: background 120ms cubic-bezier(0.2,0,0,1), transform 120ms; } .ds-btn-chalk:hover { background: #6FBFF8; } .ds-btn-chalk:focus-visible { outline: 2px solid #BEE3FF; outline-offset: 2px; } .ds-btn-chalk:active { transform: translateY(1px); }"
+    },
+    {
+      "name": "Обводная кнопка",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Вторичное действие (Сканировать, Настройки Bluetooth, Демо без машины): обводка мелом, текст мелом.",
+      "html": "<button class=\"ds-btn-outline\">Демо без машины</button>",
+      "css": ".ds-btn-outline { background: transparent; color: #3FA9F5; font-family: 'Exo 2', sans-serif; font-weight: 600; font-size: 15px; letter-spacing: 1.2px; min-height: 56px; padding: 0 24px; border: 1px solid #33332F; border-radius: 28px; transition: background 120ms; } .ds-btn-outline:hover { background: rgba(63,169,245,0.08); } .ds-btn-outline:focus-visible { outline: 2px solid #BEE3FF; outline-offset: 2px; }"
+    },
+    {
+      "name": "Пластина",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Литая площадка резины: заливка и кромка — блик сверху-слева, тень снизу-справа. Без размытых теней.",
+      "html": "<div class=\"ds-plate\"><div class=\"ds-plate-title\">Автомобиль</div><div class=\"ds-plate-body\">Платформа PQ46 · силуэт по умолчанию</div></div>",
+      "css": ".ds-plate { background: #1C1C19; border-radius: 8px; padding: 20px; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.14), inset -1px -1px 0 rgba(0,0,0,0.70); color: #D9DBD6; font-family: 'Exo 2', sans-serif; } .ds-plate-title { font-family: 'Russo One', sans-serif; font-size: 24px; letter-spacing: 1px; text-transform: uppercase; color: #D9DBD6; text-shadow: 1px 1px 0 rgba(0,0,0,0.9), -0.8px -0.8px 0 rgba(255,255,255,0.18); margin-bottom: 12px; } .ds-plate-body { font-size: 16px; color: #8A8D88; }"
+    },
+    {
+      "name": "Плитка прибора",
+      "kind": "custom",
+      "refersTo": "gauge-tile",
+      "description": "Подпись с точкой балансировки и кодом источника, выпуклое число Russo One, канавка шкалы с рисками четвертей и выпуклой полосой.",
+      "html": "<div class=\"ds-gauge\"><div class=\"ds-gauge-cap\"><span class=\"ds-dot ds-dot-ok\"></span><span class=\"ds-gauge-name\">Обороты</span><span class=\"ds-gauge-src\">OBD 0C</span></div><div class=\"ds-gauge-val\">2 340<span class=\"ds-gauge-unit\">об/мин</span></div><div class=\"ds-groove\"><div class=\"ds-groove-fill\" style=\"width:33%\"></div></div></div>",
+      "css": ".ds-gauge { background: #1C1C19; border-radius: 8px; padding: 16px; height: 196px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.14), inset -1px -1px 0 rgba(0,0,0,0.70); font-family: 'Exo 2', sans-serif; } .ds-gauge-cap { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; color: #8A8D88; } .ds-gauge-name { flex: 1; } .ds-gauge-src { font-size: 12px; font-weight: 500; } .ds-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; box-shadow: 1.5px 2px 0 rgba(0,0,0,0.9), inset -2px -2px 3px rgba(0,0,0,0.25), inset 1.5px 1.5px 2px rgba(255,255,255,0.35); } .ds-dot-ok { background: #E6E8E3; } .ds-gauge-val { flex: 1; display: flex; align-items: flex-end; gap: 6px; font-family: 'Russo One', sans-serif; font-size: 52px; line-height: 56px; color: #E6E8E3; text-shadow: 1.5px 1.5px 0 rgba(0,0,0,0.9), -0.8px -0.8px 0 rgba(255,255,255,0.18); } .ds-gauge-unit { font-family: 'Exo 2', sans-serif; font-size: 15px; font-weight: 600; letter-spacing: 1.2px; color: #8A8D88; padding-bottom: 7px; } .ds-groove { height: 14px; border-radius: 7px; background: #2A2A27; box-shadow: inset 0 2px 0 rgba(0,0,0,0.8), inset 0 -1px 0 rgba(255,255,255,0.10); position: relative; overflow: hidden; } .ds-groove-fill { height: 100%; border-radius: 7px; background: linear-gradient(to bottom, rgba(255,255,255,0.22), transparent 28%, transparent 72%, rgba(0,0,0,0.35)), #E6E8E3; }"
+    },
+    {
+      "name": "Метка достоверности",
+      "kind": "chip",
+      "refersTo": "panel",
+      "description": "Точка балансировки + подпись капителью тем же цветом. Белая — проверено, жёлтая — не проверено, красная — ошибка, серая — не поддерживается.",
+      "html": "<span class=\"ds-chip\"><span class=\"ds-dot ds-dot-unv\"></span>Не проверено</span> <span class=\"ds-chip ds-chip-err\"><span class=\"ds-dot ds-dot-err\"></span>Ошибка</span>",
+      "css": ".ds-chip { display: inline-flex; align-items: center; gap: 7px; font-family: 'Exo 2', sans-serif; font-size: 13px; font-weight: 600; letter-spacing: 1.2px; text-transform: uppercase; color: #FFD400; transition: color 380ms cubic-bezier(0.2,0,0,1); } .ds-chip-err { color: #F0433A; } .ds-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; box-shadow: 1.5px 2px 0 rgba(0,0,0,0.9), inset 1.5px 1.5px 2px rgba(255,255,255,0.35); } .ds-dot-unv { background: #FFD400; } .ds-dot-err { background: #F0433A; }"
+    },
+    {
+      "name": "Rail",
+      "kind": "nav",
+      "refersTo": "rail-item",
+      "description": "Полоса резины: пиктограммы на утопленных площадках, выбранный раздел — выпуклая площадка и мел-кромка 3dp слева.",
+      "html": "<nav class=\"ds-rail\"><a class=\"ds-rail-item\" href=\"#\"><span class=\"ds-rail-glyph\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><path d=\"M3 11l9-8 9 8v10H3z\"/></svg></span>Главная</a><a class=\"ds-rail-item ds-rail-sel\" href=\"#\"><span class=\"ds-rail-glyph\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 12l5-5\"/></svg></span>Приборы</a></nav>",
+      "css": ".ds-rail { background: #181816; width: 80px; padding: 4px 0; display: flex; flex-direction: column; gap: 2px; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.14), inset -1px -1px 0 rgba(0,0,0,0.70); } .ds-rail-item { position: relative; width: 80px; height: 56px; box-sizing: border-box; padding: 4px 0; display: flex; flex-direction: column; align-items: center; gap: 3px; text-decoration: none; font-family: 'Exo 2', sans-serif; font-size: 12px; font-weight: 500; letter-spacing: 1px; text-transform: uppercase; color: #8A8D88; } .ds-rail-glyph { width: 32px; height: 32px; border-radius: 7px; display: flex; align-items: center; justify-content: center; background: #141412; box-shadow: inset 1px 1px 0 rgba(0,0,0,0.70), inset -1px -1px 0 rgba(255,255,255,0.14); } .ds-rail-sel { color: #D9DBD6; } .ds-rail-sel::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; background: #3FA9F5; } .ds-rail-sel .ds-rail-glyph { background: #2A2A27; box-shadow: inset 1px 1px 0 rgba(255,255,255,0.14), inset -1px -1px 0 rgba(0,0,0,0.70); } .ds-rail-item:hover { color: #D9DBD6; } .ds-rail-item:focus-visible { outline: 2px solid #BEE3FF; outline-offset: -2px; }"
+    },
+    {
+      "name": "Строка-код",
+      "kind": "custom",
+      "refersTo": "panel",
+      "description": "Подвал как DOT-код на боковине: тусклая подпись + значение Russo One капителью с рельефом; шаг 22dp.",
+      "html": "<div class=\"ds-marking\"><span><em>Адаптер</em><b>VIECAR</b></span><span><b>READY</b></span><span><em>Протокол</em><b>ISO 15765-4</b></span><span><em>U</em><b>14.1 V</b></span><span><em>Проверено</em><b>12/14</b></span><span><em>Ответ</em><b>21:04:37</b></span></div>",
+      "css": ".ds-marking { display: flex; gap: 22px; align-items: center; padding: 6px 0 10px; font-family: 'Exo 2', sans-serif; } .ds-marking span { display: inline-flex; gap: 6px; align-items: center; } .ds-marking em { font-style: normal; font-size: 12px; font-weight: 500; letter-spacing: 1px; text-transform: uppercase; color: #8A8D88; } .ds-marking b { font-family: 'Russo One', sans-serif; font-weight: 400; font-size: 15px; letter-spacing: 1.2px; text-transform: uppercase; color: #D9DBD6; text-shadow: 1px 1px 0 rgba(0,0,0,0.9), -0.8px -0.8px 0 rgba(255,255,255,0.18); }"
+    },
+    {
+      "name": "Утопленное значение",
+      "kind": "custom",
+      "refersTo": "gauge-tile",
+      "description": "Устаревшее или отсутствующее число: SUNK — блик снизу-справа, тень сверху-слева, цвет утопленной резины.",
+      "html": "<div class=\"ds-sunk\">—</div>",
+      "css": ".ds-sunk { background: #1C1C19; padding: 16px; font-family: 'Russo One', sans-serif; font-size: 52px; line-height: 56px; color: #5C5E58; text-shadow: 1.5px 1.5px 0 rgba(255,255,255,0.18), -0.8px -0.8px 0 rgba(0,0,0,0.9); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Боковина шины",
+    "overview": "Матовая резина и выпуклая маркировка. Интерфейс — литая деталь, не экран: свет падает сверху-слева, выпуклое несёт блик сверху-слева и тень снизу-справа, утопленное — наоборот и темнее резины. Рельеф кодирует правду: живое значение выступает, устаревшее или отсутствующее утоплено. Статус достоверности — точка балансировки у каждого значения. Один цвет действия — мел — только на том, что можно нажать. Отклонено владельцем: «чёрный фон + одна неоновая подсветка», сетка одинаковых карточек-иконок, IBM Plex, оранжевый/янтарь. Палитра одна (Palettes.ALL = [RUBBER]), темы подсветки убраны.",
+    "keyCharacteristics": ["рельеф вместо теней", "точка балансировки как статус", "мел только на нажимаемом", "Russo One капителью для маркировки", "строка-код в подвале"],
+    "rules": [
+      { "name": "Правило мела", "body": "Мел (#3FA9F5) только на нажимаемом. Информация, статусы, заголовки мелом не бывают.", "section": "colors" },
+      { "name": "Правило балансировки", "body": "Цвет статуса не используется как украшение: жёлтый и красный появляются только с точкой/меткой состояния (исключение — красная зона тахометра: она сама есть маркировка прибора).", "section": "colors" },
+      { "name": "Правило отсутствия", "body": "Оранжевого и янтаря в мире нет. Нет значения — «—» утопленное, не ноль.", "section": "colors" },
+      { "name": "Правило рельефа", "body": "Глубина рельефа — от кегля: depth = кегль/34, 1…2.2dp (68sp → 2dp, подписи → 1dp); блик = depth/2, не меньше 0.8dp. RAISED: тень (#000 α0.9) +depth, блик (#FFF α0.18) −light, цвет сверху. SUNK: зеркально, цвет marking-sunk.", "section": "typography" },
+      { "name": "Правило кромки", "body": "Любая площадка — пластина с кромкой; выпуклое и утопленное различаются только стороной блика. Один источник света: сверху-слева.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do кодируй свежесть рельефом: свежее — RAISED, устаревшее/нет — SUNK; подпись состояния только когда что-то не так.",
+      "Do ставь точку балансировки рядом с каждым значением и заголовком связи; маркировку — Russo One капителью с рельефом.",
+      "Do строй площадки пластиной с кромкой (8dp), шкалы — канавкой 14dp."
+    ],
+    "donts": [
+      "Don't мел на ненажимаемом; don't оранжевый/янтарь/IBM Plex; don't темы подсветки — палитра одна.",
+      "Don't размытые тени, тоновое «парение», мигание, бесконечные циклы вне процесса.",
+      "Don't цвет статуса как украшение; don't ноль вместо отсутствующего значения."
+    ]
+  }
+}

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Самоучитель — Приборы</title>
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#F4F5F7;--paper2:#FFFFFF;--ink:#2B2F36;--ink2:#6B7280;--blue:#1E4E8C;--blue2:#DCE6F5;--red:#C8102E;--ok:#2E9E5B;--line:#C9CED6}
+*{box-sizing:border-box;margin:0}
+html,body{width:1000px;height:600px;overflow:hidden;background:var(--paper);color:var(--ink);font-family:Jost,system-ui,sans-serif;font-size:15px}
+.app{display:grid;grid-template-columns:96px 1fr;height:600px}
+.rail{background:var(--blue);display:flex;flex-direction:column;padding:10px 0}
+.rail a{display:flex;flex-direction:column;align-items:center;gap:4px;padding:9px 0;color:rgba(255,255,255,.72);font-size:12px;font-weight:500}
+.rail a i{width:26px;height:26px;border:1.5px solid currentColor;border-radius:50%;display:block}
+.rail a.on{color:#fff}.rail a.on i{background:#fff;border-color:#fff}
+.page{padding:16px 22px;display:flex;flex-direction:column;gap:12px}
+.head{display:flex;align-items:baseline;gap:14px;border-bottom:3px solid var(--blue);padding-bottom:8px}
+.head h1{font-weight:700;font-size:30px;letter-spacing:.01em}
+.head .meta{color:var(--ink2);font-size:14px}
+.head .right{margin-left:auto;display:flex;gap:14px;font-size:14px;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:6px}
+.body{display:grid;grid-template-columns:1.15fr 1fr;gap:16px;flex:1}
+.fig{background:var(--paper2);border:1px solid var(--line);padding:14px 18px;position:relative;display:flex;flex-direction:column}
+.fig h2{font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--blue);font-weight:600}
+.fig svg{flex:1;width:100%}
+.cap{font-size:12px;color:var(--ink2);display:flex;gap:16px;margin-top:4px}
+.list{display:flex;flex-direction:column;gap:10px}
+.row{background:var(--paper2);border:1px solid var(--line);padding:10px 14px;display:grid;grid-template-columns:34px 1fr auto;align-items:center;gap:12px}
+.row .n{width:28px;height:28px;border:2px solid var(--blue);border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:600;color:var(--blue);font-size:14px}
+.row .l{font-size:14px;color:var(--ink2)}.row .l b{display:block;color:var(--ink);font-weight:500;font-size:16px}
+.row .v{font-weight:600;font-size:40px;line-height:1;font-variant-numeric:tabular-nums}
+.row .v small{font-size:14px;color:var(--ink2);font-weight:400;margin-left:6px}
+.row .st{font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;border-radius:3px;margin-top:6px;display:inline-block}
+.st.ok{background:#DDF3E5;color:var(--ok)}.st.un{background:repeating-linear-gradient(135deg,#E6E8EC 0 4px,#D4D8DE 4px 6px);color:var(--ink2)}
+.stale .v{color:var(--ink2)}
+.code{font-family:"JetBrains Mono";font-size:11px;color:var(--ink2)}
+</style></head><body>
+<div class="app">
+ <nav class="rail"><a><i></i>Главная</a><a class="on"><i></i>Приборы</a><a><i></i>Диагн.</a><a><i></i>Кодир.</a><a><i></i>DSG</a><a><i></i>Поездки</a><a><i></i>Связь</a><a><i></i>Настр.</a></nav>
+ <main class="page">
+  <div class="head"><h1>Приборы</h1><span class="meta">Passat CC · 1.8 TSI CDAB · DSG DQ200</span>
+   <div class="right"><span><i class="dot"></i>VIECAR подключён</span><span>14.1 В</span></div></div>
+  <div class="body">
+   <section class="fig"><h2>Рис. 2 · Двигатель CDAB, точки измерения</h2>
+    <svg viewBox="0 0 520 300" fill="none" stroke="#1E4E8C" stroke-width="2">
+     <rect x="120" y="70" width="260" height="150" rx="10"/><rect x="150" y="40" width="200" height="40" rx="6"/>
+     <circle cx="170" cy="145" r="28"/><circle cx="230" cy="145" r="28"/><circle cx="290" cy="145" r="28"/><circle cx="350" cy="145" r="28"/>
+     <path d="M60 110 H120 M60 110 V220 H120" /><path d="M380 100 H470 Q490 100 490 120 V220 H380" stroke-dasharray="6 5"/>
+     <path d="M250 220 V270 H330" /><rect x="40" y="90" width="40" height="40" rx="4"/>
+     <g stroke-width="1.5" stroke="#C8102E"><path d="M60 110 L30 60"/><path d="M160 60 L120 20"/><path d="M490 160 L520 200"/><path d="M330 270 L380 290"/></g>
+     <g font-family="Jost" font-size="16" font-weight="600" fill="#1E4E8C" stroke="none"><circle cx="30" cy="52" r="14" stroke="#1E4E8C" stroke-width="2" fill="#fff"/><text x="25" y="58">1</text>
+      <circle cx="118" cy="14" r="14" stroke="#1E4E8C" stroke-width="2" fill="#fff"/><text x="113" y="20">2</text>
+      <circle cx="520" cy="206" r="14" stroke="#1E4E8C" stroke-width="2" fill="#fff"/><text x="515" y="212">3</text>
+      <circle cx="384" cy="292" r="14" stroke="#1E4E8C" stroke-width="2" fill="#fff"/><text x="379" y="298">4</text></g>
+    </svg>
+    <div class="cap"><span>— синий контур: узел</span><span style="color:#C8102E">— красная выноска: точка измерения</span></div>
+   </section>
+   <section class="list">
+    <div class="row"><span class="n">1</span><span class="l"><b>Обороты</b><span class="code">OBD-II · PID 0C</span> <span class="st ok">проверено</span></span><span class="v">2350<small>об/мин</small></span></div>
+    <div class="row"><span class="n">2</span><span class="l"><b>Наддув (расчёт)</b><span class="code">TP2.0 · группа 115</span> <span class="st un">не проверено</span></span><span class="v">0.42<small>бар</small></span></div>
+    <div class="row"><span class="n">3</span><span class="l"><b>Охлаждающая жидкость</b><span class="code">OBD-II · PID 05</span> <span class="st ok">проверено</span></span><span class="v">88<small>°C</small></span></div>
+    <div class="row stale"><span class="n">4</span><span class="l"><b>Впускной воздух</b><span class="code">нет ответа 9 с</span> <span class="st un">устарело</span></span><span class="v">27<small>°C</small></span></div>
+    <div class="row"><span class="n">·</span><span class="l"><b>Скорость</b><span class="code">OBD-II · PID 0D</span> <span class="st ok">проверено</span></span><span class="v">64<small>км/ч</small></span></div>
+   </section>
+  </div>
+ </main>
+</div>
+</body></html>

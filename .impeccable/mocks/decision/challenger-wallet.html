@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>Билетный кошелёк — Диагностика</title>
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=PT+Mono&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#F7F4EC;--navy:#0B2A5B;--red:#C8102E;--carbon:#5B3A8C;--green:#1E8A4C;--ink:#1F2430;--rule:#C9C3B4}
+*{box-sizing:border-box;margin:0}
+html,body{width:1000px;height:600px;overflow:hidden;background:var(--paper);color:var(--ink);font-family:Roboto,system-ui,sans-serif;font-size:14px}
+.app{display:grid;grid-template-columns:100px 1fr;height:600px}
+.rail{background:var(--navy);display:flex;flex-direction:column;padding:10px 0}
+.rail a{display:flex;flex-direction:column;align-items:center;gap:4px;padding:9px 0;color:rgba(255,255,255,.7);font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:500}
+.rail a i{width:26px;height:18px;border:2px solid currentColor;display:block}
+.rail a.on{color:#fff;background:var(--red)}
+.page{padding:14px 20px;display:flex;flex-direction:column;gap:10px}
+.head{display:flex;align-items:baseline;gap:14px;border-bottom:2px solid var(--navy);padding-bottom:6px}
+.head h1{font-weight:700;font-size:22px;letter-spacing:.08em;text-transform:uppercase;color:var(--navy)}
+.head .m{font-size:13px;color:#6B6F7A}
+.head .r{margin-left:auto;font-family:"PT Mono";font-size:13px;color:var(--carbon)}
+.coupons{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:1;align-content:start}
+.coupon{background:#fff;border:1px solid var(--rule);position:relative;display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:auto auto;}
+.coupon .tab{grid-column:1/4;background:var(--navy);color:#fff;font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:500;padding:5px 10px;display:flex;justify-content:space-between}
+.coupon .f{padding:8px 10px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.coupon .f:nth-child(3n+1){border-right:0}
+.coupon .f:nth-child(n+5){border-bottom:0}
+.coupon .f span{display:block;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#6B6F7A}
+.coupon .f b{font-family:"PT Mono";font-weight:400;font-size:20px;color:var(--carbon);display:block;margin-top:2px}
+.stamp{position:absolute;right:14px;bottom:10px;font-weight:700;font-size:15px;letter-spacing:.14em;text-transform:uppercase;border:3px solid currentColor;padding:3px 8px;transform:rotate(-8deg);opacity:.9;background:rgba(255,255,255,.7)}
+.ok{color:var(--green)}.void{color:var(--red)}.un{color:var(--navy);border-style:dashed}
+.voided .f b{text-decoration:line-through;color:#8A8A95}
+.bar{display:flex;gap:12px;align-items:center;margin-top:auto}
+.bar button{font:inherit;font-weight:500;padding:12px 18px;border:2px solid var(--navy);background:#fff;color:var(--navy);letter-spacing:.06em;text-transform:uppercase;font-size:12px}
+.bar button.danger{border-color:var(--red);color:var(--red);margin-left:auto}
+</style></head><body>
+<div class="app">
+ <nav class="rail"><a><i></i>Главная</a><a><i></i>Приборы</a><a class="on"><i></i>Диагн.</a><a><i></i>Кодир.</a><a><i></i>DSG</a><a><i></i>Поездки</a><a><i></i>Связь</a><a><i></i>Настр.</a></nav>
+ <main class="page">
+  <div class="head"><h1>Диагностика</h1><span class="m">Passat CC · CDAB · TP2.0</span><span class="r">VIECAR READY · 14.1V · 19:28:41</span></div>
+  <div class="coupons">
+   <div class="coupon"><div class="tab"><span>Купон 01 · Двигатель</span><span>чтение 19:27:10</span></div>
+    <div class="f"><span>Код</span><b>P1570</b></div><div class="f"><span>VAG</span><b>05488</b></div><div class="f"><span>Статус</span><b>спорадич.</b></div>
+    <div class="f" style="grid-column:1/4"><span>Описание</span><b style="font-size:15px">Блокировка двигателя активна</b></div>
+    <div class="stamp ok">Проверено</div></div>
+   <div class="coupon voided"><div class="tab"><span>Купон 01 · Двигатель</span><span>чтение 26.10 14:02</span></div>
+    <div class="f"><span>Код</span><b>P0300</b></div><div class="f"><span>VAG</span><b>16684</b></div><div class="f"><span>Статус</span><b>стат.</b></div>
+    <div class="f" style="grid-column:1/4"><span>Описание</span><b style="font-size:15px">Пропуски воспламенения</b></div>
+    <div class="stamp void">Стёрто 29.10 13:41</div></div>
+   <div class="coupon"><div class="tab"><span>Купон 02 · DSG DQ200</span><span>чтение 19:27:14</span></div>
+    <div class="f"><span>Ошибок</span><b>0</b></div><div class="f"><span>Масло</span><b>36.4 °C</b></div><div class="f"><span>K1 / K2</span><b>4.6 / 2.1</b></div>
+    <div class="f" style="grid-column:1/4"><span>Сцепления</span><b style="font-size:15px">запас в норме</b></div>
+    <div class="stamp ok">Проверено</div></div>
+   <div class="coupon"><div class="tab"><span>Купон 115 · Наддув</span><span>группа 115</span></div>
+    <div class="f"><span>Задано</span><b>1420</b></div><div class="f"><span>Факт</span><b>1390</b></div><div class="f"><span>Недобор</span><b>−30</b></div>
+    <div class="f" style="grid-column:1/4"><span>Формула</span><b style="font-size:15px">расчёт, не сверено с машиной</b></div>
+    <div class="stamp un">Не проверено</div></div>
+  </div>
+  <div class="bar"><button>Прочитать заново</button><button>Отчёт в файл</button><button class="danger">Стереть ошибки 01…</button></div>
+ </main>
+</div>
+</body></html>

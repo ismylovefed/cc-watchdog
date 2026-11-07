@@ -68,7 +68,7 @@ class ScreenshotTest {
         File(dir, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun shootDashboard(name: String, palette: com.ccwatchdog.presentation.theme.Palette = com.ccwatchdog.presentation.theme.Palettes.AMBER) {
+    private fun shootDashboard(name: String, palette: com.ccwatchdog.presentation.theme.Palette = com.ccwatchdog.presentation.theme.Palettes.RUBBER) {
         val now = 100_000L
         val gauges = listOf(
             GaugeConf("7E8", 0x0C, GaugeStyle.DIAL), GaugeConf("7E8", 0x0D, GaugeStyle.DIAL),
@@ -103,19 +103,19 @@ class ScreenshotTest {
     fun teyesDashboard() = shootDashboard("teyes_dashboard")
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
-    fun teyesDashboardVw() = shootDashboard("teyes_dashboard_vw", com.ccwatchdog.presentation.theme.Palettes.VW)
+    fun teyesDashboardVw() = shootDashboard("teyes_dashboard_vw")
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
-    fun teyesDashboardAudi() = shootDashboard("teyes_dashboard_audi", com.ccwatchdog.presentation.theme.Palettes.AUDI)
+    fun teyesDashboardAudi() = shootDashboard("teyes_dashboard_audi")
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
-    fun teyesDashboardSkoda() = shootDashboard("teyes_dashboard_skoda", com.ccwatchdog.presentation.theme.Palettes.SKODA)
+    fun teyesDashboardSkoda() = shootDashboard("teyes_dashboard_skoda")
 
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesDsg() = shoot("teyes_dsg", WindowWidthSizeClass.Expanded, Destination.Dsg)
 
     /** «Панель» во всех стилях на демо-данных (секунда 30 круга: разгон в D). */
-    private fun shootCockpit(name: String, style: com.ccwatchdog.presentation.theme.CockpitStyle, palette: com.ccwatchdog.presentation.theme.Palette = com.ccwatchdog.presentation.theme.Palettes.AMBER) {
+    private fun shootCockpit(name: String, style: com.ccwatchdog.presentation.theme.CockpitStyle, palette: com.ccwatchdog.presentation.theme.Palette = com.ccwatchdog.presentation.theme.Palettes.RUBBER) {
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<com.ccwatchdog.WatchdogApp>()
         app.theme.setCockpit(style)
         val now = 1_000_000L
@@ -134,13 +134,13 @@ class ScreenshotTest {
     fun cockpitClassic() = shootCockpit("cockpit_classic", com.ccwatchdog.presentation.theme.CockpitStyle.CLASSIC)
 
     @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
-    fun cockpitProgressive() = shootCockpit("cockpit_progressive", com.ccwatchdog.presentation.theme.CockpitStyle.PROGRESSIVE, com.ccwatchdog.presentation.theme.Palettes.VW)
+    fun cockpitProgressive() = shootCockpit("cockpit_progressive", com.ccwatchdog.presentation.theme.CockpitStyle.PROGRESSIVE)
 
     @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
-    fun cockpitSport() = shootCockpit("cockpit_sport", com.ccwatchdog.presentation.theme.CockpitStyle.SPORT, com.ccwatchdog.presentation.theme.Palettes.AUDI)
+    fun cockpitSport() = shootCockpit("cockpit_sport", com.ccwatchdog.presentation.theme.CockpitStyle.SPORT)
 
     @Test @Config(qualifiers = "w720dp-h400dp-land-hdpi")
-    fun cockpitMinimal() = shootCockpit("cockpit_minimal", com.ccwatchdog.presentation.theme.CockpitStyle.MINIMAL, com.ccwatchdog.presentation.theme.Palettes.SKODA)
+    fun cockpitMinimal() = shootCockpit("cockpit_minimal", com.ccwatchdog.presentation.theme.CockpitStyle.MINIMAL)
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun phoneCockpitClassic() = shootCockpit("phone_cockpit_classic", com.ccwatchdog.presentation.theme.CockpitStyle.CLASSIC)
