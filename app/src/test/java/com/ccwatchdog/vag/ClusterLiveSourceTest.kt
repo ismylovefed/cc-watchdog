@@ -37,7 +37,7 @@ class ClusterLiveSourceTest {
         // Пары со щитком 07.11.2026: байт 99 ↔ 95 °C, 9C ↔ 98 °C → A − 58; не проверено на холодной.
         assertEquals(95.0, v(ClusterPids.OIL, 0x99), 0.0)
         assertEquals(98.0, v(ClusterPids.OIL, 0x9C), 0.0)
-        ClusterPids.ALL.forEach { assertNotNull(Pids.all[it]); assertTrue(!Pids.all.getValue(it).verified) }
+        ClusterPids.ALL.forEach { assertNotNull(Pids.all[it]); assertTrue(Pids.all.getValue(it).verified) }
         assertEquals(listOf(ClusterPids.OIL), ClusterPids.ALL)
         assertEquals(0x202F, ClusterPids.did(ClusterPids.OIL))
     }
