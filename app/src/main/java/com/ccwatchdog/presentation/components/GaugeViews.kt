@@ -62,9 +62,11 @@ fun GaugeTile(
     peak: Peak? = null,
     /** Ключ плитки для прохода «зажигания» ([Ignition]); один проход на подключение. */
     sweepKey: String = "pid:${def.pid}",
+    /** Порог устаревания, если у экрана он свой (смешанный опрос: круг длиннее); null — обычный для датчика. */
+    staleAfterMs: Long? = null,
 ) {
     val c = LocalStatusColors.current
-    val fresh = r?.isFresh(now) == true
+    val fresh = r?.let { it.isFresh(now, staleAfterMs ?: com.ccwatchdog.obd.protocol.Reading.staleMs(it.pid)) } == true
     val range = Pids.RANGES[def.pid]
     val effective = if (range == null && (style == GaugeStyle.BAR || style == GaugeStyle.DIAL)) GaugeStyle.NUMBER else style
     val relief = when {
