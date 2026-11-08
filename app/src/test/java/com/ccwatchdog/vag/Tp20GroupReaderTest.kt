@@ -36,6 +36,10 @@ internal class FakeTp20Ecu(
     private val obd: (String) -> AdapterResponse? = { null },
     /** Подтверждения «без ожидания» не доходят до блока — он повторяет последний кадр в начале следующего ответа. */
     private val loseNoWaitAcks: Boolean = false,
+    /** После N-го ответа блок на наше подтверждение отвечает A8 и закрывает канал (журнал 07.11.2026 23:39:11). */
+    private val closeAfter: Int? = null,
+    /** Блок закрывает канал (A8) на A1, которого не ждал, — проверка выключения упреждающего A1. */
+    private val closeOnUnsolicitedA1: Boolean = false,
     private val answer: (List<Int>) -> List<Int>,
 ) : AdapterProtocol {
     val sent = mutableListOf<String>()
@@ -112,6 +116,14 @@ internal class FakeTp20Ecu(
             b[0] == 0xA0 -> lines("300 A1 0F 8A FF 4A FF")
             b[0] == 0xA3 -> lines("300 A1 0F 8A FF 4A FF")
             b[0] == 0xA8 -> AdapterResponse.NoData
+            b[0] == 0xA1 && closeOnUnsolicitedA1 -> {
+                silent = true
+                lines("300 A8")
+            }
+            b[0] shr 4 == 0xB && replies == closeAfter -> {
+                silent = true
+                lines("300 A8")
+            }
             b[0] shr 4 == 0xB -> AdapterResponse.NoData // подтверждение тестера
             b[0] shr 4 == 0x1 -> {
                 assertEquals("номер кадра тестера", rxSeq, b[0] and 0x0F)
@@ -242,7 +254,76 @@ class Tp20GroupReaderTest {
         val reads = Tp20GroupReader(ecu, log, clock = { 0L }).session(0x02) { s -> listOf(97, 96, 97).map { s.read(it) } }.getOrThrow()
         assertTrue(reads.toString(), reads.all { it is GroupRead.Ok }) // группа 96 перечитана после переоткрытия
         assertEquals(2, ecu.opens)
-        assertEquals(1, ecu.sent.count { it.startsWith("A3") })
+        // Быстрый блок (T1 = 8A): после A1 и повтора — сразу переоткрытие, без слепого A3 (журнал 07.11.2026 23:38–23:40).
+        assertEquals(0, ecu.sent.count { it.startsWith("A3") })
+    }
+
+    /** Журнал 07.11.2026 23:39:11: A8 блока в ответ на наше подтверждение — сразу короткое переоткрытие, без «блок молчит». */
+    @Test fun ecuA8AfterAckReopensQuicklyWithoutProbing() = runTest {
+        val ecu = FakeTp20Ecu(0x01, closeAfter = 1, answer = ::dsg)
+        val reader = Tp20GroupReader(ecu, log, clock = { 0L })
+        val reads = reader.session(0x01) { s -> listOf(97, 96, 97).map { s.read(it) } }.getOrThrow()
+        assertTrue(reads.toString(), reads.all { it is GroupRead.Ok }) // первый ответ целый — не теряется
+        assertEquals(2, ecu.opens)
+        assertTrue(reader.trace.any { it.contains("блок закрыл канал (A8)") })
+        assertFalse("без попыток достучаться", ecu.sent.any { it.startsWith("A1") })
+        // Канал заново — без полной настройки адаптера (ATPBC001/ATSPB/ATCAF0 только один раз).
+        assertEquals(1, ecu.sent.count { it == "ATPBC001" })
+        assertEquals(1, ecu.sent.count { it == "ATSPB" })
+        assertEquals(2, ecu.sent.count { it == "ATCRA201" })
+        // Запросы: 97, 96, 97 — ни одного повтора.
+        assertEquals(3, ecu.kwp.size)
+    }
+
+    /** A3 двигателя теряется в «глухих» окнах BLE: дольше 1,3 с без A1 — A1 упреждающе, после подтверждения данных. */
+    @Test fun proactiveA1WhenEcuChannelTestNotSeen() = runTest {
+        var t = 0L
+        val ecu = FakeTp20Ecu(0x01, answer = ::dsg)
+        val reader = Tp20GroupReader(ecu, log, clock = { t += 50; t })
+        reader.session(0x01) { s -> repeat(12) { s.read(97) } }.getOrThrow()
+        val a1 = ecu.sent.withIndex().filter { it.value == "A10F8AFF32FF1" }
+        assertTrue(ecu.sent.toString(), a1.isNotEmpty())
+        // Не чаще, чем раз в 1,3 с: на 12 групп (~3 с по этим часам) — несколько, а не после каждой.
+        assertTrue(a1.size in 1..4)
+        // Каждый — сразу после подтверждения последнего кадра, не посреди ответа.
+        a1.forEach { assertTrue(ecu.sent[it.index - 1].startsWith("B")) }
+        assertEquals(1, ecu.opens)
+    }
+
+    /** Блок закрывает канал сразу после упреждающего A1 — после трёх раз подряд A1 упреждающе больше не шлём. */
+    @Test fun proactiveA1DisabledWhenEcuClosesAfterIt() = runTest {
+        var t = 0L
+        val ecu = FakeTp20Ecu(0x01, closeOnUnsolicitedA1 = true, answer = ::dsg)
+        val reader = Tp20GroupReader(ecu, log, clock = { t += 50; t })
+        reader.session(0x01) { s -> repeat(40) { s.read(97) } }.getOrThrow()
+        assertEquals(3, ecu.sent.count { it == "A10F8AFF32FF1" })
+        assertTrue(reader.trace.any { it.contains("упреждающего A1 — выключен") })
+    }
+
+    /** DSG (T1 = 1 с) упреждающий A1 не получает: у него A3 не терялись. */
+    @Test fun noProactiveA1ForSlowEcu() = runTest {
+        var t = 0L
+        var ecuSeq = 0
+        val proto = object : AdapterProtocol {
+            val sent = mutableListOf<String>()
+            override suspend fun initialize(onStep: (InitStep) -> Unit) = InitReport(emptyList(), true, null, null, true, null, true)
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse {
+                sent += command
+                return when {
+                    command == "ATDPN" -> lines("A6")
+                    command.startsWith("AT") -> lines("OK")
+                    command.startsWith("02C0") -> lines("202 00 D0 00 03 60 07 01")
+                    command.startsWith("A0") -> lines("300 A1 0F CA FF 54 FF")
+                    command.startsWith("1") && command.length >= 10 -> {
+                        val seq = command.substring(1, 2).toInt(16)
+                        lines("300 B%X".format((seq + 1) and 0xF), "300 1%X 00 04 61 61 05 0A".format(ecuSeq++ and 0xF))
+                    }
+                    else -> AdapterResponse.NoData
+                }
+            }
+        }
+        Tp20GroupReader(proto, log, clock = { t += 50; t }).session(0x02) { s -> repeat(12) { s.read(97) } }
+        assertFalse(proto.sent.any { it.startsWith("A1") })
     }
 
     /** Журнал 07.11.2026: ATDPN → «B», возврат ATSPB — адаптер навсегда в TP2.0, приборы и UDS без данных. */

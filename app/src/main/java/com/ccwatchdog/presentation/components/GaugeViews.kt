@@ -83,13 +83,6 @@ fun GaugeTile(
         note != null -> note.second
         else -> c.unsupported
     }
-    val source = when {
-        def.canId != null -> "CAN ${def.canId}"
-        def.did != null -> "ЩИТОК %04X".format(def.did)
-        com.ccwatchdog.obd.protocol.TpPids.group(def.pid) != null ->
-            "TP2.0 ${com.ccwatchdog.obd.protocol.TpPids.group(def.pid)}.${com.ccwatchdog.obd.protocol.TpPids.field(def.pid) + 1}"
-        else -> "OBD %02X".format(def.pid)
-    }
 
     Column(
         modifier
@@ -110,9 +103,9 @@ fun GaugeTile(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (!compact) {
-                val (text, color) = note ?: (source to MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
+            // Справочный источник («TP2.0 20.1», «OBD 0C») убран по просьбе владельца 07.11.2026 — только статус.
+            if (!compact && note != null) {
+                Text(note.first.uppercase(), style = MaterialTheme.typography.labelSmall, color = note.second, maxLines = 1)
             }
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {

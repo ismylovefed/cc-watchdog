@@ -47,11 +47,19 @@ data class Reading(
     val raw: String?,
     val ecu: String?,
 ) {
-    fun isFresh(now: Long, staleAfterMs: Long = STALE_MS) =
+    fun isFresh(now: Long, staleAfterMs: Long = staleMs(pid)) =
         value != null && valueAtMillis != null && status == ReadingStatus.OK && now - valueAtMillis <= staleAfterMs
 
     companion object {
         const val STALE_MS = 3_000L
+        /**
+         * Группы TP2.0: каждая группа экрана обновляется раз в (число групп × ~0,35 с), а переоткрытие канала после
+         * сбоя BLE — ещё ~1,5–2 с. С порогом 3 с значения откатов и наддува «моргали» утоплением на каждом
+         * переоткрытии (владелец 07–08.11.2026). Старше 5 с — по-прежнему устаревшие.
+         */
+        const val STALE_GROUP_MS = 5_000L
+
+        fun staleMs(pid: Int) = if (TpPids.group(pid) != null) STALE_GROUP_MS else STALE_MS
     }
 }
 

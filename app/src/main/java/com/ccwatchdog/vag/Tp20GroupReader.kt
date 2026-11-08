@@ -114,11 +114,33 @@ class Tp20GroupReader(
     private var broken = false
 
     /**
+     * Блок сам закрыл канал (A8 в любом ответе) — данные последнего ответа целы, но следующий запрос сразу идёт
+     * через новое открытие, без попыток достучаться (журнал 07.11.2026 23:39:11, 23:40:02: A8 пришёл в ответ на
+     * наше подтверждение и не замечался — ещё ~0,6 с «блок молчит» перед переоткрытием).
+     */
+    private var ecuClosed = false
+
+    /** Когда мы последний раз отвечали A1 (на A3 блока или упреждающе). */
+    private var lastA1At = 0L
+    /** Упреждающий A1 разрешён (выключается, если блок трижды подряд закрыл канал сразу после него). */
+    private var proactiveA1 = true
+    /** После упреждающего A1 ещё не было успешного ответа. */
+    private var afterProactive = false
+    /** Сколько переоткрытий подряд случилось сразу после упреждающего A1. */
+    private var proactiveHarm = 0
+
+    /**
      * Открытие с повтором: ответ D7/D8 — «временно недоступно / нет ресурсов» (двигатель 24.10.2026 ответил D7).
      * Пауза даёт блоку завершить предыдущий диагностический обмен (опрос OBD до паузы приборов).
+     * [quick] — переоткрытие внутри сеанса: адаптер уже в протоколе B, без форматирования и с переменной длиной
+     * кадра, поэтому только ATST/ATSH/ATCRA (3 команды вместо 9, ~0,6 с). Не открылось — полная настройка.
      */
-    private suspend fun openWithRetry(): String? {
-        var err = open(address)
+    private suspend fun openWithRetry(quick: Boolean = false): String? {
+        var err = open(address, quick)
+        if (err != null && quick && !err.startsWith(TEMPORARY)) {
+            trace += "короткое переоткрытие не удалось — полная настройка адаптера"
+            err = open(address)
+        }
         var attempt = 0
         // Двигатель отвечает D7 ~5–7 с после остановки OBD-опроса (журнал 24.10.2026 18:02:58–18:03:05).
         while (err != null && err.startsWith(TEMPORARY) && attempt < 6) {
@@ -143,12 +165,16 @@ class Tp20GroupReader(
     private var channelTestPending = false
 
     /** null — канал открыт; иначе причина. */
-    private suspend fun open(address: Int): String? {
+    private suspend fun open(address: Int, quick: Boolean = false): String? {
         txSeq = 0
         rxSeq = null
         sessionTried = false
         channelTestPending = false
-        val setup = listOf("ATH1", "ATPBC001", "ATSPB", "ATCAF0", "ATCFC0", "ATAT0", "ATST19", "ATSH200", "ATCRA%03X".format(0x200 + address))
+        val setup = if (quick) {
+            listOf("ATST19", "ATSH200", "ATCRA%03X".format(0x200 + address))
+        } else {
+            listOf("ATH1", "ATPBC001", "ATSPB", "ATCAF0", "ATCFC0", "ATAT0", "ATST19", "ATSH200", "ATCRA%03X".format(0x200 + address))
+        }
         for (c in setup) {
             val r = cmd(c)
             if (r !is AdapterResponse.Lines) return "адаптер не принял $c (${Tp20Client.rawText(r)})".also { trace += it }
@@ -184,6 +210,9 @@ class Tp20GroupReader(
             // нашего подтверждения (ответа на него нет) — 64 мс вместо 100 (запись 26.10.2026: ~1 обновление/с на 3 группы).
             cmd("ATST10")
         }
+        // Канал свежий: таймеры проверки канала у блока начались заново; хвосты шины при настройке — не в счёт.
+        lastA1At = clock()
+        ecuClosed = false
         return null
     }
 
@@ -191,17 +220,23 @@ class Tp20GroupReader(
     suspend fun read(group: Int): GroupRead {
         check(address in ALLOWED_MODULES) { "группы блока %02X не разрешены".format(address) }
         val r = readOnce(group)
-        if (!broken) return r
+        // Блок закрыл канал посреди ответа — перечитать сразу; закрыл после целого ответа — данные годятся.
+        if (!broken && !(ecuClosed && r !is GroupRead.Ok)) return r
         // Примерно каждый 17-й ответ теряется (дампы 24.10.2026) — канал заново и та же группа ещё раз.
         trace += "группа $group: повтор после переоткрытия канала"
         return readOnce(group)
     }
 
     private suspend fun readOnce(group: Int): GroupRead {
-        if (broken) {
-            trace += "перед группой $group: канал открыт заново после потери кадров"
-            proto.send("A8", 2000, 0).also { if (it is AdapterResponse.Disconnected) throw Disconnected() }
-            openWithRetry()?.let { return GroupRead.Failed(group, "канал не открылся заново: $it") }
+        if (broken || ecuClosed) {
+            noteReopenAfterProactive()
+            if (ecuClosed) {
+                trace += "перед группой $group: блок закрыл канал — открываем заново"
+            } else {
+                trace += "перед группой $group: канал открыт заново после потери кадров"
+                proto.send("A8", 2000, 0).also { if (it is AdapterResponse.Disconnected) throw Disconnected() }
+            }
+            openWithRetry(quick = true)?.let { return GroupRead.Failed(group, "канал не открылся заново: $it") }
             broken = false
         }
         keepAlive()
@@ -340,7 +375,7 @@ class Tp20GroupReader(
                 val op = f[0] shr 4
                 val seq = f[0] and 0x0F
                 when {
-                    f[0] == 0xA8 -> { trace += "блок закрыл канал"; return null }
+                    f[0] == 0xA8 -> { ecuClosed = true; return null }
                     op in 0x0..0x3 -> {
                         val exp = rxSeq
                         if (exp != null && seq != exp) {
@@ -369,6 +404,8 @@ class Tp20GroupReader(
             if (last) {
                 needAck?.let { tx("B%X".format(it), 1, noWait = noWaitAck) }
                 flushChannelTest()
+                afterProactive = false
+                proactiveChannelAnswer()
                 val msg = Tp20Client.assemble(data)
                 // Подтверждение блока + кадры данных (по 7 байт, с 2 байтами длины).
                 expected[kwp] = (1 + (data.size + 6) / 7).coerceIn(1, BURST)
@@ -396,15 +433,17 @@ class Tp20GroupReader(
                     // пауза ~4 с в приборах; CSV 27.10.2026: такие паузы каждые 10–20 с). Отвечаем A1 сразу, потом
                     // один раз повторяем запрос; только после этого — канал заново.
                     silentTries++
-                    when (silentTries) {
-                        1 -> {
+                    when {
+                        silentTries == 1 -> {
                             log.info("TP2.0: блок молчит — A1 на случай пропущенной проверки канала")
                             trace += "запрос ${kwp.joinToString(" ") { "%02X".format(it) }}: блок молчит — A1, повтор"
                             tx("A1$PARAMS", BURST)
                         }
                         // Повтор того же кадра с тем же номером: блок его не принимал, значит ждёт именно этот номер.
-                        2 -> tx(frame, first)
-                        3 -> tx("A3", BURST)
+                        silentTries == 2 -> tx(frame, first)
+                        // Двигатель, замолчав, к этому моменту канал уже закрыл (журнал 07.11.2026 23:38–23:40: 5 из 5) —
+                        // слепое A3 у быстрого блока только задерживает переоткрытие.
+                        silentTries == 3 && !fast -> tx("A3", BURST)
                         else -> {
                             broken = true
                             trace += "ответ на ${kwp.joinToString(" ") { "%02X".format(it) }} не пришёл: блок молчит"
@@ -451,8 +490,53 @@ class Tp20GroupReader(
             }
         }
         val resp = r ?: cmd(hex, noWait)
-        if (Tp20Client.frames(resp).any { it.size == 1 && it[0] == 0xA3 }) channelTestPending = true
+        noteServiceFrames(resp)
         return resp
+    }
+
+    /** A3 блока — ответить A1; A8 блока — канал закрыт, следующий запрос через новое открытие. */
+    private fun noteServiceFrames(resp: AdapterResponse) {
+        val frames = Tp20Client.frames(resp)
+        if (frames.any { it.size == 1 && it[0] == 0xA3 }) channelTestPending = true
+        if (!ecuClosed && frames.any { it.size == 1 && it[0] == 0xA8 }) {
+            ecuClosed = true
+            trace += "блок закрыл канал (A8)"
+            log.info("TP2.0: блок закрыл канал (A8) — откроем заново")
+        }
+    }
+
+    /**
+     * Упреждающий ответ на проверку канала. Двигатель шлёт A3 примерно раз в 1,1 с, а цикл группы ~0,32 с, и почти
+     * половина цикла — «глухие» окна BLE (адаптер между командами не слушает шину). 1,1 с ≈ 3,5 цикла, поэтому A3
+     * попадает то в одну, то в другую половину цикла и может теряться много раз подряд; через ~6 с без A1 блок
+     * закрывает канал (журнал 07.11.2026 23:38:46–23:38:53: семь секунд без видимого A3, затем тишина и переоткрытие).
+     * Если A3 не видно дольше [PROACTIVE_A1_MS] — шлём тот же A1, что и в ответ на A3 (кадр уже используется).
+     * Только быстрый блок (двигатель); DSG с T1 = 1 с так не терял. Если блок трижды подряд закрывает канал сразу
+     * после такого A1 — выключаем до конца сеанса.
+     */
+    private suspend fun proactiveChannelAnswer() {
+        if (!fast || !proactiveA1 || ecuClosed) return
+        val since = clock() - lastA1At
+        if (since < PROACTIVE_A1_MS) return
+        log.info("TP2.0: A3 блока не видно $since мс — A1 упреждающе")
+        afterProactive = true
+        tx("A1$PARAMS", 1)
+        flushChannelTest()
+    }
+
+    /** Переоткрытие канала: если сразу после упреждающего A1 — считаем подряд; три раза — упреждающий A1 выключаем. */
+    private fun noteReopenAfterProactive() {
+        if (!afterProactive) {
+            proactiveHarm = 0
+            return
+        }
+        afterProactive = false
+        proactiveHarm++
+        if (proactiveHarm >= 3 && proactiveA1) {
+            proactiveA1 = false
+            trace += "блок трижды закрыл канал сразу после упреждающего A1 — выключен до конца сеанса"
+            log.info("TP2.0: упреждающий A1 выключен (блок закрывал канал сразу после него)")
+        }
     }
 
     /**
@@ -466,10 +550,11 @@ class Tp20GroupReader(
         channelTestPending = false
         log.info("TP2.0: проверка канала от блока (A3) → A1")
         lastTx = clock()
-        cmd("A1" + PARAMS)
+        noteServiceFrames(cmd("A1" + PARAMS))
     }
 
     private suspend fun cmd(c: String, noWait: Boolean = false): AdapterResponse {
+        if (c.startsWith("A1")) lastA1At = clock()
         val r = if (noWait) proto.sendNoWait(c, 3000) else proto.send(c, 3000, 0)
         if (r is AdapterResponse.Disconnected) throw Disconnected()
         return r
@@ -478,6 +563,9 @@ class Tp20GroupReader(
     companion object {
         /** Настройка «Быстрое подтверждение TP2.0» — ставит WatchdogApp из [com.ccwatchdog.data.BehaviorStore]. */
         @Volatile var fastAckDefault = false
+
+        /** Двигатель шлёт A3 примерно раз в 1,1 с (журнал 07.11.2026 23:38:42–46); дольше без A1 — значит, A3 пропущен. */
+        const val PROACTIVE_A1_MS = 1300L
 
         /** Протокол машины для возврата адаптера: ISO 15765-4 CAN 11/500 (подтверждено 22.10.2026, «A6»). */
         const val OBD_PROTOCOL = "6"
