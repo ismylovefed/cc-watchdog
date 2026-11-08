@@ -44,6 +44,8 @@ fun LineChart(
     showAxes: Boolean = true,
     /** Время события — вертикальная линия на графике. */
     markerT: Long? = null,
+    /** Подпись времени на оси; по умолчанию — минуты:секунды от [startMillis] (запись поездки). */
+    formatTime: ((Long) -> String)? = null,
 ) {
     var zoom by remember(points) { mutableFloatStateOf(1f) }
     var offset by remember(points) { mutableFloatStateOf(0f) } // доля полной шкалы слева
@@ -122,6 +124,7 @@ fun LineChart(
         }
 
         fun mmss(t: Long): String {
+            formatTime?.let { return it(t) }
             val s = (t - startMillis) / 1000
             return "%d:%02d".format(s / 60, s % 60)
         }

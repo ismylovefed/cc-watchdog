@@ -367,6 +367,8 @@ class Tp20GroupReader(
         val data = mutableListOf<Int>()
         // Блок молчит на запрос — сколько раз уже пробовали его разбудить.
         var silentTries = 0
+        // A3 блока посреди ответа уже отвечен A1 (а недостающий кадр в ответе на A1 не пришёл).
+        var answeredMidTest = false
         repeat(12) {
             var needAck: Int? = null
             var last = false
@@ -424,8 +426,25 @@ class Tp20GroupReader(
                 needAck != null -> tx("B%X".format(needAck), BURST)
                 channelTestPending -> {
                     channelTestPending = false
+                    answeredMidTest = true
                     log.info("TP2.0: проверка канала от блока (A3) → A1, ответ не собран — слушаем")
                     tx("A1$PARAMS", BURST)
+                }
+                // A3 блока занял место последнего кадра в счёте адаптера, кадр ушёл в «глухое» окно и в ответе на A1
+                // не повторился (журналы 07.11.2026 23:39:19, 23:39:30, 08.11.2026 12:01:30 — 3 из ~20 случаев).
+                // Блок жив (на A3 отвечает A1), но ждёт подтверждения этого кадра, а 12 × «A3 → NO DATA» кончались
+                // переоткрытием (~2,4 с). Не хватает ровно одного кадра — подтверждаем его вслепую: чтение пропущено
+                // (~0,3 с), канал жив. Кадр подтверждения тот же, что и всегда.
+                fast && answeredMidTest && oneFrameMissing(data) -> {
+                    val seq = rxSeq ?: 0
+                    val ack = (seq + 1) and 0x0F
+                    log.info("TP2.0: последний кадр не пришёл и после A1 — подтверждаем его вслепую (B%X)".format(ack))
+                    trace += "ответ на ${kwp.joinToString(" ") { "%02X".format(it) }}: последний кадр потерян — подтверждён вслепую"
+                    tx("B%X".format(ack), 1)
+                    rxSeq = ack
+                    flushChannelTest()
+                    lostFrame = true
+                    return null
                 }
                 data.isEmpty() -> {
                     // Блок не ответил вовсе. Чаще всего он сам послал A3, пока адаптер не слушал шину, и теперь
@@ -492,6 +511,13 @@ class Tp20GroupReader(
         val resp = r ?: cmd(hex, noWait)
         noteServiceFrames(resp)
         return resp
+    }
+
+    /** Сообщение TP2.0 начинается с 2 байт длины; недостаёт не больше 7 байт — значит, ровно одного кадра. */
+    private fun oneFrameMissing(data: List<Int>): Boolean {
+        if (data.size < 2) return false
+        val missing = 2 + ((data[0] shl 8) or data[1]) - data.size
+        return missing in 1..7
     }
 
     /** A3 блока — ответить A1; A8 блока — канал закрыт, следующий запрос через новое открытие. */
