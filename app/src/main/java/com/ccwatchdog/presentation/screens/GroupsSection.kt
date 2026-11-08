@@ -262,7 +262,12 @@ fun ClutchCard(ready: Boolean, vm: GroupsViewModel = viewModel()) {
                 .forEach { (name, pts) ->
                     if (pts.count { it.value != null } >= 2) {
                         Text("Запас хода $name по проверкам, мм", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        com.ccwatchdog.presentation.components.LineChart(pts, pts.first().t, { "%.1f".format(it) }, height = 96.dp, showAxes = true)
+                        // Проверки — за дни и недели: подписи датами, а не «минуты:секунды» (было «17498:28», 08.11.2026).
+                        val day = java.text.SimpleDateFormat("dd.MM", java.util.Locale("ru"))
+                        com.ccwatchdog.presentation.components.LineChart(
+                            pts, pts.first().t, { "%.1f".format(it) }, height = 96.dp, showAxes = true,
+                            formatTime = { day.format(java.util.Date(it)) },
+                        )
                     }
                 }
         }

@@ -29,7 +29,8 @@ object TpPids {
     private val all = listOf(
         def(GEARBOX, 22, 2, "Передача", "", 0, text = ::charText),
         def(GEARBOX, 22, 1, "Селектор", "", 0, text = ::charText),
-        def(GEARBOX, 11, 1, "Масло коробки", "°C", 0),
+        // 11.1: ниже нуля врёт (08.11.2026: −23,6 при −0,5 °C после 10 ч стоянки; шкала через 0x8000 непрерывна, шаг 0x14) — не сверено.
+        def(GEARBOX, 11, 1, "Масло коробки", "°C", 0, verified = false),
         // Группа 114.4 — скважность N75 (Ross-Tech 110–119, docs/research); на машине 24.10.2026 на ХХ: 2,0 % [21 FF 05]. Не сверено.
         def(ENGINE, 114, 4, "Скважность N75", "%", 1, verified = false),
         def(ENGINE, 115, 3, "Наддув заданный", "мбар", 0),

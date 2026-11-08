@@ -397,6 +397,46 @@ class Tp20GroupReaderTest {
         assertFalse(proto.sent.any { it.startsWith("A3") }) // без лишнего «слушания» и переоткрытия
     }
 
+    /**
+     * Журнал 08.11.2026 12:01:30: A3 блока посреди ответа, последний кадр ушёл в «глухое» окно и после A1 не повторился;
+     * блок ждёт подтверждения. Раньше — 12 × «A3 → NO DATA» и переоткрытие (~2,4 с); теперь подтверждение вслепую.
+     */
+    @Test fun lastFrameLostAfterMidChannelTestIsAckedBlindly() = runTest {
+        var acked = false
+        val proto = object : AdapterProtocol {
+            val sent = mutableListOf<String>()
+            var opens = 0
+            override suspend fun initialize(onStep: (InitStep) -> Unit) = InitReport(emptyList(), true, null, null, true, null, true)
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse {
+                sent += command
+                return when {
+                    command == "ATDPN" -> lines("A6")
+                    command.startsWith("AT") -> lines("OK")
+                    command.startsWith("01C0") -> { opens++; lines("201 00 D0 00 03 40 07 01") }
+                    command.startsWith("A0") -> lines("300 A1 0F 8A FF 4A FF")
+                    command.startsWith("1000022173") -> lines(
+                        "300 B1", "300 20 00 1A 61 73 01 C8 91", "300 21 21 85 D3 12 FA C5 12", "300 A3", "300 22 FA 9E 1F A0 18 05 6B",
+                    )
+                    command == "B41" -> { acked = true; AdapterResponse.NoData }
+                    command.startsWith("1100022173") && acked -> lines(
+                        "300 B2", "300 24 00 1A 61 73 01 C8 91", "300 25 21 85 D3 12 FA C5 12", "300 26 FA 9E 1F A0 18 05 6B", "300 17 A0 1F 50 30 10 FF 05",
+                    )
+                    else -> AdapterResponse.NoData
+                }
+            }
+        }
+        val reader = Tp20GroupReader(proto, log, clock = { 0L })
+        val reads = reader.session(0x01) { s -> listOf(s.read(115), s.read(115)) }.getOrThrow()
+        assertTrue(reads[0].toString(), reads[0] is GroupRead.Failed) // одно чтение пропущено
+        assertTrue(reads[1].toString(), reads[1] is GroupRead.Ok) // следующее — по тому же каналу
+        assertEquals(1, proto.opens)
+        assertTrue("B41" in proto.sent)
+        // Сначала A1 (часто приносит недостающий кадр), потом подтверждение вслепую; без 12 «слушаний» A3.
+        assertTrue(proto.sent.indexOf("A10F8AFF32FFF") < proto.sent.indexOf("B41"))
+        assertFalse(proto.sent.any { it == "A3F" })
+        assertTrue(reader.trace.any { it.contains("подтверждён вслепую") })
+    }
+
     /** Журнал 18:56:38: BLE исказил заголовок кадра «24» — кадр пропал, остальные пришли. */
     @Test fun garbledFrameSkipsOneReadWithoutReopening() = runTest {
         var n = 0
