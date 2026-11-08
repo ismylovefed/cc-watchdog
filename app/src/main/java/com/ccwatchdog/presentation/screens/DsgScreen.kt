@@ -88,13 +88,6 @@ private fun SelectorPanel(app: WatchdogApp) {
                 )
             }
         }
-        if (sel?.isFresh(now) != true) {
-            Text(
-                "Нет данных с шины CAN: «Связь» → «Шина CAN (USB)» → «Слушать».",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }
 
