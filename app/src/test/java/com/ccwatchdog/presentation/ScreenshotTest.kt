@@ -189,6 +189,53 @@ class ScreenshotTest {
         save("teyes_tp_dashboard")
     }
 
+    /** Экран «Двигатель» из трёх экранов: группы, OBD и щиток на одной странице. */
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesEngineScreen() {
+        val now = 100_000L
+        val T = com.ccwatchdog.obd.protocol.TpPids
+        val page = com.ccwatchdog.data.DashboardStore.threeScreens()[0]
+        val values = mapOf(
+            T.pid(115, 1) to 3240.0, T.pid(115, 3) to 1900.0, T.pid(115, 4) to 1870.0, T.pid(114, 4) to 78.0,
+            T.pid(20, 1) to 0.0, T.pid(20, 2) to 0.0, T.pid(20, 3) to -1.5, T.pid(20, 4) to 0.0,
+            0x05 to 88.0, com.ccwatchdog.obd.protocol.ClusterPids.OIL to 96.0,
+        )
+        val readings = page.gauges.associate { g ->
+            ReadKey(g.ecu, g.pid) to Reading(g.pid, values.getValue(g.pid), now - 200, ReadingStatus.OK, now - 200, null, g.ecu)
+        }
+        rule.setContent {
+            WatchdogTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                    DashboardPageView(page, LiveState(Discovery(), readings), now) {}
+                }
+            }
+        }
+        save("teyes_engine_screen")
+    }
+
+    /** Выбор датчиков: у одного показателя видно, откуда он берётся. */
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesSensorPicker() {
+        val T = com.ccwatchdog.obd.protocol.TpPids
+        val C = com.ccwatchdog.obd.protocol.CanPids
+        val prefs = rule.activity.getSharedPreferences("shot-picker", android.content.Context.MODE_PRIVATE)
+        val store = com.ccwatchdog.data.DashboardStore(prefs)
+        val page = store.pages.value[0]
+        val keys = listOf(
+            ReadKey(T.ENGINE, T.pid(115, 1)), ReadKey("7E8", 0x0C), ReadKey(C.CAN_ECU, C.RPM),
+            ReadKey(com.ccwatchdog.obd.protocol.ClusterPids.ECU, com.ccwatchdog.obd.protocol.ClusterPids.OIL),
+            ReadKey(C.CAN_ECU, C.OIL),
+        )
+        rule.setContent {
+            WatchdogTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).padding(24.dp)) {
+                    androidx.compose.foundation.layout.Column { com.ccwatchdog.presentation.screens.SensorList(page, keys, store) }
+                }
+            }
+        }
+        save("teyes_sensor_picker")
+    }
+
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesKnockPeaks() {
         val now = 100_000L

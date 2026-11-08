@@ -42,8 +42,6 @@ class WatchdogApp : Application() {
         com.ccwatchdog.vag.GroupLiveSource(appScope, liveData, exchangeLog).start()
         com.ccwatchdog.vag.ClusterLiveSource(appScope, liveData, exchangeLog).start()
         com.ccwatchdog.vag.MixedLiveSource(appScope, liveData, exchangeLog).start()
-        dashboards.ensureClusterPage()
-        dashboards.ensureTpPages()
         alerts.start()
         appScope.launch { liveData.state.collect { peaks.update(it.readings) } }
         appScope.launch { behavior.behavior.collect { com.ccwatchdog.vag.Tp20GroupReader.fastAckDefault = it.fastAck } }
@@ -79,10 +77,6 @@ class WatchdogApp : Application() {
     }
 
     private fun startBackgroundJobs() {
-        // Новые блоки после обнаружения получают свой экран приборов.
-        appScope.launch { liveData.state.map { it.discovery }.distinctUntilChanged().collect { dashboards.ensureForDiscovery(it) } }
-        // Когда шина CAN впервые открыта — экран с её подтверждёнными сигналами.
-        appScope.launch { canBus.state.map { it.open }.distinctUntilChanged().collect { if (it) dashboards.ensureCanPage() } }
         appScope.launch {
             runCatching { recorder.recoverInterrupted() }
         }

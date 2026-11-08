@@ -109,16 +109,6 @@ class DtcAndCodingTest {
         assertEquals(9, ecu.kwp.size) // 4 варианта + сессия + 4 варианта
     }
 
-    @Test fun enginePagesSplitByGroup() {
-        val e = com.ccwatchdog.obd.protocol.TpPids
-        val g = { grp: Int, f: Int -> com.ccwatchdog.data.GaugeConf(e.ENGINE, e.pid(grp, f), com.ccwatchdog.data.GaugeStyle.NUMBER) }
-        val page = com.ccwatchdog.data.DashPage("p", "Наддув и откаты", e.ENGINE, listOf(g(115, 4), g(20, 1), g(3, 2), g(115, 1)))
-        val out = com.ccwatchdog.data.DashboardStore.TpPageSplit.splitTpPages(listOf(page))
-        assertEquals(listOf("Наддув", "Откаты", "Воздух и угол"), out.map { it.title })
-        assertEquals("p", out[0].id) // исходный экран сохранён
-        assertEquals(listOf(g(115, 4), g(115, 1)), out[0].gauges)
-    }
-
     private fun speed(v: Double, at: Long) = mapOf(ReadKey(CanPids.CAN_ECU, CanPids.SPEED) to Reading(CanPids.SPEED, v, at, ReadingStatus.OK, at, null, CanPids.CAN_ECU))
 
     @Test fun autoTripStartsAfter10sMovingAndStopsOnlyItsOwnAfter5min() {

@@ -36,6 +36,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Speed
@@ -52,8 +54,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -81,6 +81,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.data.DashPage
+import com.ccwatchdog.data.ScreenTheme
+import com.ccwatchdog.data.ScreenThemes
 import com.ccwatchdog.data.DashboardStore
 import com.ccwatchdog.data.GaugeConf
 import com.ccwatchdog.data.GaugeStyle
@@ -122,6 +124,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
         }
     }
     val demo by app.demo.on.collectAsStateWithLifecycle()
+    val canOpen = app.canBus.state.collectAsStateWithLifecycle().value.open
     // Вкладки — экраны владельца («Панель» со стрелками убрана по его решению 07.11.2026).
     val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
@@ -129,7 +132,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
     val idx = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
     val page = pages.getOrNull(idx)
 
-    // Опрашивается только видимый экран: один блок — напрямую, смешанный — все блоки; «Панель» — двигатель по OBD.
+    // Опрашивается только видимый экран: один источник — напрямую, несколько — смешанный опрос по кругу.
     LaunchedEffect(page, idx) {
         engine.setTarget(page?.target())
     }
@@ -161,8 +164,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
             Tab(
                 selected = false,
                 onClick = {
-                    val d = live.discovery
-                    val p = store.add("Экран ${pages.size + 1}", d.primaryEcu ?: "7E8", emptyList())
+                    val p = store.add("Экран ${pages.size + 1}", null, emptyList())
                     editId = p.id
                     scope.launch { pager.animateScrollToPage(pages.size) }
                 },
@@ -171,7 +173,7 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
                 modifier = Modifier.heightIn(min = 56.dp),
             )
         }
-            if (page?.ecu == TpPids.ENGINE) {
+            if (page?.gauges?.any { it.ecu == TpPids.ENGINE } == true) {
                 FilledTonalIconButton(onClick = app.peaks::reset, modifier = Modifier.size(56.dp)) {
                     Icon(Icons.Outlined.RestartAlt, contentDescription = "Сбросить мин/макс")
                 }
@@ -200,6 +202,17 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
                 )
                 TextButton(onClick = app.demo::toggle, modifier = Modifier.heightIn(min = 56.dp)) { Text(if (demo) "Выключить демо" else "Демо") }
                 if (!demo) TextButton(onClick = onOpenConnection, modifier = Modifier.heightIn(min = 56.dp)) { Text("Подключить") }
+            }
+        }
+
+        // Шину CAN слушают вручную: без этого её приборы остаются пустыми.
+        if (page?.gauges?.any { it.ecu == CanPids.CAN_ECU } == true && !canOpen && !demo) {
+            Row(
+                Modifier.fillMaxWidth().plate(PanelShape, MaterialTheme.colorScheme.surfaceContainer, raised = false).padding(start = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Шина CAN не открыта", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(onClick = onOpenConnection, modifier = Modifier.heightIn(min = 56.dp)) { Text("Открыть") }
             }
         }
 
@@ -254,6 +267,8 @@ fun DashboardPageView(
     var order by remember(gauges) { mutableStateOf(gauges) }
     var dragKey by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    // Круг смешанного опроса длиннее, а переоткрытие канала добавляет к нему 1,5–2 с.
+    val staleAfter = if (com.ccwatchdog.vag.MixedLiveSource.isMixed(page.target())) com.ccwatchdog.obd.protocol.Reading.STALE_GROUP_MS else null
 
     BoxWithConstraints {
         val compact = maxWidth < 600.dp
@@ -326,6 +341,7 @@ fun DashboardPageView(
                     compact = compact,
                     dragging = dragging,
                     peak = peaks[key],
+                    staleAfterMs = staleAfter,
                     modifier = if (dragging) {
                         Modifier.zIndex(1f).graphicsLayer {
                             translationX = dragOffset.x
@@ -361,95 +377,47 @@ private fun PageEditSheet(
         ) {
             OutlinedTextField(title, { title = it }, label = { Text("Название экрана") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
-            Text("Блок", style = MaterialTheme.typography.titleLarge)
-            val ecus = (d.ecus.keys.filter { it != "?" }.ifEmpty { listOfNotNull(page.ecu) } + CanPids.CAN_ECU + TpPids.ENGINE + TpPids.GEARBOX + ClusterPids.ECU).distinct()
-            (ecus.map { it as String? } + listOf(null)).forEach { e ->
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { store.update(remap(page, e, d)) },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(page.ecu == e, { store.update(remap(page, e, d)) }, colors = RadioButtonDefaults.colors(selectedColor = MaterialTheme.colorScheme.primary))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            when {
-                                e == null -> "Все источники (смешанный экран)"
-                                e == CanPids.CAN_ECU -> "Шина CAN (Robotell)"
-                                e == TpPids.ENGINE -> "Двигатель — группы (как VAG-COM)"
-                                e == TpPids.GEARBOX -> "Коробка — группы (как VAG-COM)"
-                                e == ClusterPids.ECU -> "Щиток приборов — DID (UDS)"
-                                else -> "Блок $e" + if (DashboardStore.titleFor(e, d.supported(e)) == "Двигатель") " — по признакам двигатель" else ""
-                            },
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Text(
-                            when {
-                                e == null -> "OBD, группы TP2.0 и щиток на одном экране: канал TP2.0 держится открытым, OBD и щиток читаются в нём по кругу (~2 с на круг). Не проверено на машине 08.11."
-                                e == CanPids.CAN_ECU -> "Пассивно, без запросов; нужно «Слушать» в «Связь → Шина CAN»"
-                                e in TpPids.ECUS -> "Через VIECAR по TP2.0, только чтение; пока экран открыт, приборы OBD не опрашиваются"
-                                e == ClusterPids.ECU -> "Через VIECAR по UDS 22, только чтение; DID найдены перебором 07.11, масло/ОЖ не сверены; пока экран открыт, приборы OBD не опрашиваются"
-                                else -> "Запрос напрямую этому блоку — быстрее"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
             Text("Приборы", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
             Text("Порядок: удерживайте прибор на экране и перетащите.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (page.ecu in TpPids.ECUS) {
-                // Одна группа читается ~0,33 с (записи 24–26.10.2026).
-                val groups = page.gauges.mapNotNull { TpPids.group(it.pid) }.distinct().size
+            page.cycleSeconds()?.let { s ->
                 Text(
-                    "Групп на экране: $groups — каждое значение обновляется примерно раз в %.1f с. Чем меньше групп, тем чаще.".format(groups.coerceAtLeast(1) * 0.33),
+                    "Обновление примерно раз в %.1f с. Чем меньше групп и источников, тем чаще.".format(s),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (groups > 1) LocalStatusColors.current.unverified else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (s > 1.0) LocalStatusColors.current.unverified else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (!d.done) Text("Список появится после подключения и опроса блоков.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val candidates = (if (page.ecu != null) listOf(page.ecu) else ecus)
-                .flatMap { e ->
-                    when (e) {
-                        CanPids.CAN_ECU -> CanPids.ALL.sorted()
-                        in TpPids.ECUS -> TpPids.forEcu(e)
-                        ClusterPids.ECU -> ClusterPids.ALL
-                        else -> d.supported(e).filter { it in Pids.all }.sorted()
-                    }.map { ReadKey(e, it) }
+            if (!d.done) Text("Датчики OBD появятся после подключения.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // Группы — первыми: это основные датчики, у OBD и шины часть значений дублируется.
+            val sources = (listOf(TpPids.ENGINE, TpPids.GEARBOX, ClusterPids.ECU) + d.ecus.keys.filter { it != "?" } + CanPids.CAN_ECU).distinct()
+            val available = sources.flatMap { e ->
+                when (e) {
+                    CanPids.CAN_ECU -> CanPids.ALL.sorted()
+                    in TpPids.ECUS -> TpPids.forEcu(e)
+                    ClusterPids.ECU -> ClusterPids.ALL
+                    else -> d.supported(e).filter { it in Pids.all }.sorted()
+                }.map { ReadKey(e, it) }
+            }
+            // Уже выбранные — даже если блок сейчас не на связи, чтобы их можно было снять.
+            val chosen = page.gauges.map { ReadKey(it.ecu, it.pid) }.filter { it.pid in Pids.all }
+            val byTheme = (available + chosen).distinct().groupBy { ScreenThemes.of(it) }
+            val own = page.theme
+            own?.let { SensorList(page, byTheme[it].orEmpty(), store) }
+            var showOthers by rememberSaveable(page.id) { mutableStateOf(own == null) }
+            if (own != null) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { showOthers = !showOthers },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Другие датчики", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Icon(if (showOthers) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            candidates.forEachIndexed { i, k ->
-                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                val conf = page.gauges.firstOrNull { it.ecu == k.ecu && it.pid == k.pid }
-                val def = Pids.all.getValue(k.pid)
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { store.update(toggle(page, k, conf)) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(conf != null, { store.update(toggle(page, k, conf)) }, colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary))
-                        Icon(GaugeIcons.forPid(k.pid), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp).size(22.dp))
-                        Text(def.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        if (page.ecu == null) {
-                            Text(if (k.ecu == CanPids.CAN_ECU) "шина" else if (k.ecu in TpPids.ECUS) "группы" else if (k.ecu == ClusterPids.ECU) "щиток" else "блок ${k.ecu}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    if (conf != null) {
-                        FlowRow(Modifier.padding(start = 48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            GaugeStyle.entries.forEach { st ->
-                                val allowed = st == GaugeStyle.NUMBER || st == GaugeStyle.TREND || k.pid in Pids.RANGES
-                                FilterChip(
-                                    selected = conf.style == st,
-                                    enabled = allowed,
-                                    onClick = { store.update(page.copy(gauges = page.gauges.map { if (it == conf) it.copy(style = st) else it })) },
-                                    label = { Text(st.title) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    ),
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                )
-                            }
-                        }
+            }
+            if (showOthers) {
+                ScreenTheme.entries.filter { it != own }.forEach { t ->
+                    val list = byTheme[t].orEmpty()
+                    if (list.isNotEmpty()) {
+                        Text(t.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                        SensorList(page, list, store)
                     }
                 }
             }
@@ -483,10 +451,51 @@ private fun toggle(page: DashPage, k: ReadKey, conf: GaugeConf?) = page.copy(
     gauges = if (conf != null) page.gauges - conf else page.gauges + GaugeConf(k.ecu, k.pid, DashboardStore.styleFor(k.pid)),
 )
 
-/** Смена блока экрана: приборы переносятся на новый блок, если он поддерживает тот же PID. */
-private fun remap(page: DashPage, ecu: String?, d: Discovery): DashPage {
-    if (ecu == null) return page.copy(ecu = null)
-    if (ecu in TpPids.ECUS || ecu == CanPids.CAN_ECU || ecu == ClusterPids.ECU) return page.copy(ecu = ecu, gauges = page.gauges.filter { it.ecu == ecu })
-    val moved = page.gauges.mapNotNull { g -> if (g.pid in d.supported(ecu) || !d.done) g.copy(ecu = ecu) else null }.distinctBy { it.pid }
-    return page.copy(ecu = ecu, gauges = moved)
+/** Откуда значение: у одного показателя бывает несколько источников (обороты — группа, OBD и шина). */
+private fun sourceTag(k: ReadKey) = when (k.ecu) {
+    CanPids.CAN_ECU -> "шина"
+    in TpPids.ECUS -> "группы"
+    ClusterPids.ECU -> "щиток"
+    "7E8" -> "OBD"
+    else -> "блок ${k.ecu}"
+}
+
+/** Датчики с галочкой и выбором вида прибора. */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+internal fun SensorList(page: DashPage, sensors: List<ReadKey>, store: DashboardStore) {
+    sensors.forEachIndexed { i, k ->
+        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        val conf = page.gauges.firstOrNull { it.ecu == k.ecu && it.pid == k.pid }
+        val def = Pids.all.getValue(k.pid)
+        Column(Modifier.padding(vertical = 4.dp)) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable { store.update(toggle(page, k, conf)) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(conf != null, { store.update(toggle(page, k, conf)) }, colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary))
+                Icon(GaugeIcons.forPid(k.pid), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 12.dp).size(22.dp))
+                Text(def.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(sourceTag(k), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (conf != null) {
+                FlowRow(Modifier.padding(start = 48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GaugeStyle.entries.forEach { st ->
+                        val allowed = st == GaugeStyle.NUMBER || st == GaugeStyle.TREND || k.pid in Pids.RANGES
+                        FilterChip(
+                            selected = conf.style == st,
+                            enabled = allowed,
+                            onClick = { store.update(page.copy(gauges = page.gauges.map { if (it == conf) it.copy(style = st) else it })) },
+                            label = { Text(st.title) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
