@@ -63,6 +63,31 @@ class BcmCodingReaderTest {
         assertTrue(e.message!!.contains("отказал"))
     }
 
+    /** Перебор DID у центральной электроники: только 22 в диапазоне, находки с байтами; ответы — данные теста. */
+    @Test fun didProbeReadsOnlyRangeAndCollectsHits() = runTest {
+        val bcm = FakeTp20Ecu(Tp20GroupReader.BCM_TP20) { req ->
+            val did = (req[1] shl 8) or req[2]
+            when {
+                req[0] == 0x22 && did == 0x0600 -> listOf(0x62, 0x06, 0x00, 0x00, 0x08)
+                req[0] == 0x22 && did == 0x0611 -> listOf(0x62, 0x06, 0x11, 0x07, 0x80, 0xE1)
+                else -> listOf(0x7F, req[0], 0x31)
+            }
+        }
+        val rep = BcmDidProbe(bcm, ExchangeLog(clock = { 0L }), clock = { 0L }).probe(0x0600, 0x0612)
+        assertEquals(0x13, rep.asked)
+        assertEquals(listOf(0x0600, 0x0611), rep.hits.map { it.did })
+        assertEquals("07 80 E1", rep.hits[1].hex)
+        assertTrue(bcm.kwp.all { it.size == 3 && it[0] == 0x22 && ((it[1] shl 8) or it[2]) in 0x0600..0x0612 })
+        assertTrue(BcmDidProbe.report(rep).contains("0611  (3 байт)  07 80 E1"))
+    }
+
+    @Test fun didProbeRefusesOtherAddresses() = runTest {
+        val steering = FakeTp20Ecu(0x09) { listOf(0x7F, it[0], 0x11) }
+        val e = runCatching { Tp20GroupReader(steering, ExchangeLog(clock = { 0L })).probeDidsAt(0x09, 0x0600, 0x0601) }.exceptionOrNull()
+        assertTrue(e is IllegalArgumentException)
+        assertTrue(steering.sent.isEmpty())
+    }
+
     @Test fun otherAddressesAreRefusedBeforeSending() = runTest {
         val steering = FakeTp20Ecu(0x09) { listOf(0x7F, it[0], 0x11) }
         val e = runCatching { Tp20GroupReader(steering, ExchangeLog(clock = { 0L })).readCodingAt(0x09) }.exceptionOrNull()
