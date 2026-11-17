@@ -68,6 +68,21 @@ class Tp20GroupReader(
         }
     }
 
+    /** Кодирование центральной электроники: номер детали (22 F187) и кодирование (22 0600) — ответы как пришли. */
+    class CodingRead(val f187: IntArray?, val coding: IntArray?)
+
+    /**
+     * Чтение кодирования блока по TP2.0 (согласие владельца 18.11.2026 00:28: центральная электроника,
+     * TP2.0 20 = 3AA937087R BCM PQ47 — копия, только чтение 22 0600). Запись (2E) здесь отсутствует.
+     */
+    suspend fun readCodingAt(address: Int): Result<CodingRead> {
+        require(address in CODING_READ_TP20) { "чтение кодирования по адресу %02X не разрешено".format(address) }
+        return openSession(address) { s ->
+            s.keepAlive()
+            CodingRead(s.request(READ_F187), s.request(READ_CODING))
+        }
+    }
+
     private suspend fun <T> openSession(address: Int, block: suspend (Tp20GroupReader) -> T): Result<T> {
         // Номер протокола без «A» (автопоиск): иначе первый OBD-запрос после возврата уходит в SEARCHING… на 1,5 с.
         // «B» — это наш же TP2.0 (адаптер остался в нём после прошлого сеанса или обрыва): возвращать в него нельзя —
@@ -382,7 +397,7 @@ class Tp20GroupReader(
         // Быстрый блок: группа двигателя — 26 байт = подтверждение + 4 кадра; дальше — выученное число.
         // Длина ответа на чтение ошибок заранее неизвестна — ждём с запасом.
         val first = when {
-            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == READ_F187 || kwp == READ_F197 -> BURST
+            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == READ_F187 || kwp == READ_F197 || kwp == READ_CODING -> BURST
             else -> expected[kwp] ?: if (kwp[0] == 0x21) 5 else 2
         }
         var resp = tx(frame, first)
@@ -643,6 +658,13 @@ class Tp20GroupReader(
         val READ_F187 = listOf(0x22, 0xF1, 0x87)
         val READ_F197 = listOf(0x22, 0xF1, 0x97)
 
+        /** Кодирование (VW Coding Value, DID 0600) — только чтение; по TP2.0 — только у [CODING_READ_TP20]. */
+        val READ_CODING = listOf(0x22, 0x06, 0x00)
+
+        /** Центральная электроника этой машины: TP2.0 20 (поиск 18.11.2026 00:26, 3AA937087R BCM PQ47 H++). */
+        const val BCM_TP20 = 0x20
+        val CODING_READ_TP20 = setOf(BCM_TP20)
+
         /** Стирание всех ошибок: KWP 14 FF 00 — только из [clearDtcs] (блоки [CLEAR_MODULES]). */
         val CLEAR_DTC = listOf(0x14, 0xFF, 0x00)
 
@@ -652,7 +674,7 @@ class Tp20GroupReader(
         /** Группы, ошибки (чтение и стирание всех), опознание (1A 9B, 22 F187/F197) и стандартная сессия. Запись, адаптации — нет. */
         fun allowed(kwp: List<Int>) =
             (kwp.size == 2 && kwp[0] == 0x21 && kwp[1] in 1..255) || kwp == listOf(0x10, 0x89) || kwp in DTC_REQUESTS || kwp == IDENTIFY ||
-                kwp == READ_F187 || kwp == READ_F197 || kwp == CLEAR_DTC
+                kwp == READ_F187 || kwp == READ_F197 || kwp == READ_CODING || kwp == CLEAR_DTC
 
         /** Последний кадр сообщения (ждёт подтверждения): `1s LL LL KWP…`. */
         fun dataFrame(seq: Int, kwp: List<Int>) =
