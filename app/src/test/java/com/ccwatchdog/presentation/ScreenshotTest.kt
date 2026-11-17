@@ -198,7 +198,7 @@ class ScreenshotTest {
         val values = mapOf(
             T.pid(115, 1) to 3240.0, T.pid(115, 3) to 1900.0, T.pid(115, 4) to 1870.0, T.pid(114, 4) to 78.0,
             T.pid(20, 1) to 0.0, T.pid(20, 2) to 0.0, T.pid(20, 3) to -1.5, T.pid(20, 4) to 0.0,
-            0x05 to 88.0, com.ccwatchdog.obd.protocol.ClusterPids.OIL to 96.0,
+            0x05 to 88.0, com.ccwatchdog.obd.protocol.ClusterPids.OIL to 96.0, T.pid(14, 3) to 0.0,
         )
         val readings = page.gauges.associate { g ->
             ReadKey(g.ecu, g.pid) to Reading(g.pid, values.getValue(g.pid), now - 200, ReadingStatus.OK, now - 200, null, g.ecu)

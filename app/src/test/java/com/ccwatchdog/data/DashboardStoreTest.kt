@@ -33,7 +33,7 @@ class DashboardStoreTest {
         val pages = DashboardStore(prefs).pages.value
         assertEquals(listOf("Двигатель", "Коробка", "Остальное"), pages.map { it.title })
         assertEquals(listOf(ScreenTheme.ENGINE, ScreenTheme.GEARBOX, ScreenTheme.OTHER), pages.map { it.theme })
-        assertEquals(10, pages[0].gauges.size)
+        assertEquals(11, pages[0].gauges.size) // + пропуски зажигания (18.11.2026)
         assertTrue(pages[1].gauges.all { it.ecu == TpPids.GEARBOX })
         assertTrue(pages[2].gauges.all { it.ecu == CanPids.CAN_ECU })
     }
@@ -106,7 +106,7 @@ class DashboardStoreTest {
 
     @Test fun cycleEstimateGrowsWithSources() {
         val (engine, gearbox, other) = DashboardStore.threeScreens()
-        assertEquals(1.99, engine.cycleSeconds()!!, 0.01) // 3 группы + ОЖ + масло
+        assertEquals(2.32, engine.cycleSeconds()!!, 0.01) // 4 группы (+014 пропуски) + ОЖ + масло
         assertEquals(0.99, gearbox.cycleSeconds()!!, 0.01) // 3 группы
         assertNull(other.cycleSeconds())
         val twoBlocks = DashPage("p", "p", null, listOf(e(115, 4), g(TpPids.GEARBOX, TpPids.pid(11, 1))))

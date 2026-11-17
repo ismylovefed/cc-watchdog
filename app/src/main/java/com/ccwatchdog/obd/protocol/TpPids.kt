@@ -29,8 +29,16 @@ object TpPids {
     private val all = listOf(
         def(GEARBOX, 22, 2, "Передача", "", 0, text = ::charText),
         def(GEARBOX, 22, 1, "Селектор", "", 0, text = ::charText),
-        // 11.1: ниже нуля врёт (08.11.2026: −23,6 при −0,5 °C после 10 ч стоянки; шкала через 0x8000 непрерывна, шаг 0x14) — не сверено.
+        // 11.1: по таблице ниже нуля врёт (08.11.2026: −23,6 при −0,5 °C после 10 ч стоянки) — значение по калибровке
+        // холодных пусков ([com.ccwatchdog.vag.DsgOilCalibration]), не сверено.
         def(GEARBOX, 11, 1, "Масло коробки", "°C", 0, verified = false),
+        // Пропуски зажигания (запрос владельца 18.11.2026): счётчики (тип 36), подписи по VCDS 014–016, на CDAB не сверены.
+        // 24.10.2026 на ХХ: 14.3 = 1, 16.1 = 0; группа 15 тогда пришла не целиком.
+        def(ENGINE, 14, 3, "Пропуски зажигания: всего", "", 0, verified = false),
+        def(ENGINE, 15, 1, "Пропуски: цилиндр 1", "", 0, verified = false),
+        def(ENGINE, 15, 2, "Пропуски: цилиндр 2", "", 0, verified = false),
+        def(ENGINE, 15, 3, "Пропуски: цилиндр 3", "", 0, verified = false),
+        def(ENGINE, 16, 1, "Пропуски: цилиндр 4", "", 0, verified = false),
         // Группа 114.4 — скважность N75 (Ross-Tech 110–119, docs/research); на машине 24.10.2026 на ХХ: 2,0 % [21 FF 05]. Не сверено.
         def(ENGINE, 114, 4, "Скважность N75", "%", 1, verified = false),
         def(ENGINE, 115, 3, "Наддув заданный", "мбар", 0),
@@ -78,8 +86,12 @@ object TpPids {
 
     fun ecuOf(pid: Int): String? = all.firstOrNull { it.second.pid == pid }?.first
 
-    /** Текстовые поля (передача, селектор) — код знака, остальные — число по формуле типа. */
-    fun value(pid: Int, f: GroupField): Double? = if (f.type == 0x11) charValue(f) else f.number
+    /** Текстовые поля (передача, селектор) — код знака; масло DSG 11.1 — по калибровке холодных пусков; остальные — по формуле типа. */
+    fun value(pid: Int, f: GroupField): Double? = when {
+        f.type == 0x11 -> charValue(f)
+        pid == pid(11, 1) -> com.ccwatchdog.vag.DsgOilCalibration.value(f) ?: f.number
+        else -> f.number
+    }
 
     /** Для CSV: откуда значение. */
     val FORMULAS: Map<Int, String> = all.associate { (ecu, d) ->

@@ -22,7 +22,14 @@ class TpPidsTest {
         assertEquals("1", Pids.all.getValue(gear).format(v))
         assertEquals("нет", Pids.all.getValue(gear).format(TpPids.value(gear, GroupField(0x11, 0x20, 0x20))!!))
         assertEquals("S", Pids.all.getValue(TpPids.pid(22, 1)).format(TpPids.value(TpPids.pid(22, 1), GroupField(0x11, 0x20, 0x53))!!))
-        assertEquals(9.4, TpPids.value(TpPids.pid(11, 1), GroupField(0x9F, 0x5E, 0x80))!!, 1e-9)
+        // Масло 11.1 — по калибровке холодных пусков; здесь проверяется формула таблицы.
+        val saved = com.ccwatchdog.vag.DsgOilCalibration.current
+        com.ccwatchdog.vag.DsgOilCalibration.current = com.ccwatchdog.vag.DsgOilCalibration.TABLE
+        try {
+            assertEquals(9.4, TpPids.value(TpPids.pid(11, 1), GroupField(0x9F, 0x5E, 0x80))!!, 1e-9)
+        } finally {
+            com.ccwatchdog.vag.DsgOilCalibration.current = saved
+        }
         assertEquals(1980.0, TpPids.value(TpPids.pid(115, 4), GroupField(0x12, 0xFA, 0xC6))!!, 1e-9)
     }
 }

@@ -51,6 +51,8 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
                 if (report == null) {
                     _ui.value = _ui.value.copy(error = "нет связи с адаптером")
                 } else {
+                    // Проверка на холодной после стоянки — заодно точка калибровки масла DSG.
+                    HealthCheck.oilPoint(report)?.let { wa.dsgOil.add(it) }
                     val list = (listOf(report) + _history.value).take(KEEP)
                     _history.value = list
                     prefs.edit().putString(KEY, HealthCheck.toJson(list)).apply()
