@@ -257,7 +257,7 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
             )
             // Демо всегда помечено: значения на экранах — расчёт, не машина.
             if (demo) com.ccwatchdog.presentation.components.StatusChip("ДЕМО", com.ccwatchdog.presentation.theme.LocalStatusColors.current.unverified, Modifier.padding(end = 8.dp))
-            PhaseChip(session.phase, compact)
+            PhaseChip(session.phase, compact, reconnecting = session.reconnectAttempt > 0)
         }
         // Смена раздела: новый поднимается на 3 % высоты с проявлением, старый быстро гаснет (Material fade-through).
         AnimatedContent(

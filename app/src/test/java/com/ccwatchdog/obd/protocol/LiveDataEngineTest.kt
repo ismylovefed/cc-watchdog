@@ -54,7 +54,8 @@ class LiveDataEngineTest {
     private fun TestScope.setup(target: PollTarget?): Triple<AdapterSession, LiveDataEngine, CoroutineScope> {
         val sc = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
         val log = ExchangeLog(clock = { 0L })
-        val session = AdapterSession(sc, { FakeTransport(responder = ::car).also { transport = it } }, log, clock = { 0L })
+        // Без автопереподключения: здесь проверяется, что после обрыва значения устаревают.
+        val session = AdapterSession(sc, { FakeTransport(responder = ::car).also { transport = it } }, log, clock = { 0L }, autoReconnect = { false })
         val engine = LiveDataEngine(sc, session, log, PollProfile.GENTLE, clock = { testScheduler.currentTime })
         engine.setTarget(target)
         engine.start()
