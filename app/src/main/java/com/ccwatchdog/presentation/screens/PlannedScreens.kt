@@ -52,7 +52,8 @@ private val codingSections = listOf(
 )
 
 /**
- * Кодирование, шаг 1: только чтение и резервные копии (блоки 08 и 17, UDS 22 0600).
+ * Кодирование, шаг 1: только чтение и резервные копии — 08 и 17 (UDS 22 0600), 09 центральная электроника
+ * (TP2.0 20, 22 0600 — согласие владельца 18.11.2026).
  * Изменение кодирования — отдельным этапом, по каждому изменению с подтверждением владельца.
  */
 @Composable
@@ -66,12 +67,16 @@ fun CodingScreen() {
     val c = LocalStatusColors.current
     val fmt = androidx.compose.runtime.remember { java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault()) }
     val modules = com.ccwatchdog.vag.VagModules.ALL.filter { it.address in com.ccwatchdog.vag.CodingReader.ALLOWED }
+    var bcmPart by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    val bcm = com.ccwatchdog.vag.BcmCodingReader.VCDS_ADDRESS
+    // Подписи панелей: 08/17 из списка блоков; 09 — центральная электроника по TP2.0 20 (адрес «09» в списке на этой машине — усилитель руля).
+    val panels = modules.map { it.address to it.label } + (bcm to "09 Центральная электроника (TP2.0 20)")
 
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Panel(Modifier.fillMaxWidth()) {
             Text("Кодирование блоков — только чтение", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Читается текущее кодирование климата (08) и приборной панели (17) и сохраняется резервной копией с датой. " +
+                "Читается текущее кодирование климата (08), приборной панели (17) и центральной электроники (09) и сохраняется резервной копией с датой. " +
                     "В блоки ничего не записывается. Изменение кодирования — следующим этапом и только с вашим подтверждением каждого изменения.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -88,6 +93,15 @@ fun CodingScreen() {
                                     .onSuccess { app.coding.add(com.ccwatchdog.vag.CodingBackup(m.address, System.currentTimeMillis(), it)) }
                                     .onFailure { e -> errs += "${m.label}: ${e.message}" }
                             }
+                            com.ccwatchdog.vag.BcmCodingReader(proto, app.exchangeLog).read()
+                                .onSuccess { r ->
+                                    bcmPart = r.partNumber
+                                    if (r.partNumber != null && r.partNumber != com.ccwatchdog.vag.BcmCodingReader.EXPECTED_PART) {
+                                        errs += "09: номер детали ${r.partNumber}, а не ${com.ccwatchdog.vag.BcmCodingReader.EXPECTED_PART} — блок другой, копия сохранена, проверьте"
+                                    }
+                                    app.coding.add(com.ccwatchdog.vag.CodingBackup(bcm, System.currentTimeMillis(), r.bytes))
+                                }
+                                .onFailure { e -> errs += "09 Центральная электроника: ${e.message}" }
                         } ?: errs.add("нет связи с адаптером")
                         errors = errs
                         busy = false
@@ -95,13 +109,14 @@ fun CodingScreen() {
                 },
                 enabled = !busy && session.phase == com.ccwatchdog.obd.Phase.READY,
                 modifier = Modifier.heightIn(min = 56.dp),
-            ) { Text(if (busy) "Чтение…" else "Прочитать кодирование 08 и 17") }
+            ) { Text(if (busy) "Чтение…" else "Прочитать кодирование 08, 17 и 09") }
             errors.forEach { Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium) }
         }
-        modules.forEach { m ->
-            val list = backups.filter { it.address == m.address }
+        panels.forEach { (address, label) ->
+            val list = backups.filter { it.address == address }
             Panel(Modifier.fillMaxWidth()) {
-                Text(m.label, style = MaterialTheme.typography.titleLarge)
+                Text(label, style = MaterialTheme.typography.titleLarge)
+                if (address == bcm) bcmPart?.let { Text("Номер детали: $it", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 val last = list.firstOrNull()
                 if (last == null) {
                     Text("Ещё не читалось.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

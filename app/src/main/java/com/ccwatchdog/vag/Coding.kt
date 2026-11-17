@@ -39,6 +39,31 @@ class CodingReader(private val proto: AdapterProtocol) {
     }
 }
 
+/**
+ * Центральная электроника этой машины — по TP2.0 20 (не UDS по CAN): номер детали и кодирование, только чтение.
+ * Копия хранится под номером блока ВАСИ/VCDS [VCDS_ADDRESS] (09), чтобы совпадать с инструкциями.
+ */
+class BcmCodingReader(private val proto: AdapterProtocol, private val log: com.ccwatchdog.logging.ExchangeLog) {
+    data class Result2(val partNumber: String?, val bytes: List<Int>)
+
+    suspend fun read(): Result<Result2> {
+        val r = Tp20GroupReader(proto, log).readCodingAt(Tp20GroupReader.BCM_TP20).getOrElse { return Result.failure(it) }
+        val part = r.f187?.takeIf { it.size > 3 && it[0] == 0x62 }?.drop(3)?.map { if (it in 0x20..0x7E) it.toChar() else ' ' }?.joinToString("")?.trim()
+        val c = r.coding ?: return Result.failure(IllegalStateException("кодирование: нет ответа"))
+        return when {
+            c.size > 3 && c[0] == 0x62 && c[1] == 0x06 && c[2] == 0x00 -> Result.success(Result2(part, c.drop(3)))
+            c.firstOrNull() == 0x7F -> Result.failure(IllegalStateException("кодирование: блок отказал — " + UdsClient.nrcText(c.getOrElse(2) { 0 })))
+            else -> Result.failure(IllegalStateException("кодирование: неожиданный ответ " + c.joinToString(" ") { "%02X".format(it) }))
+        }
+    }
+
+    companion object {
+        const val VCDS_ADDRESS = 0x09
+        /** Номер детали, найденный 18.11.2026; другой — значит, блок не тот, что исследовали. */
+        const val EXPECTED_PART = "3AA937087R"
+    }
+}
+
 /** Резервные копии кодирования (новые первыми), SharedPreferences. Одинаковое подряд не дублируется. */
 class CodingStore(private val prefs: SharedPreferences) {
     private val _list = MutableStateFlow(load())
