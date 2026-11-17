@@ -134,6 +134,7 @@ fun CodingScreen() {
             }
             errors.forEach { Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium) }
         }
+        BcmDidProbePanel(session.phase == com.ccwatchdog.obd.Phase.READY && !busy)
         panels.forEach { (address, label) ->
             val list = backups.filter { it.address == address }
             Panel(Modifier.fillMaxWidth()) {
@@ -161,6 +162,92 @@ fun CodingScreen() {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Поиск кодирования датчика дождя: перебор DID центральной электроники (TP2.0 20, 22 — только чтение, согласие 18.11.2026).
+ * Пока идёт — не уходить с экрана (перебор привязан к нему).
+ */
+@Composable
+private fun BcmDidProbePanel(ready: Boolean) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.ccwatchdog.WatchdogApp
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val c = LocalStatusColors.current
+    var range by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf("%04X–%04X".format(com.ccwatchdog.vag.BcmDidProbe.DEFAULT_FROM, com.ccwatchdog.vag.BcmDidProbe.DEFAULT_TO))
+    }
+    var job by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var progress by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var report by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<com.ccwatchdog.vag.DidProbeReport?>(null) }
+    var error by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    Panel(Modifier.fillMaxWidth()) {
+        Text("Поиск кодирования датчика дождя", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "У центральной электроники (адрес 20) перебираются номера данных (DID) запросом чтения 22 — ищем, где лежит кодирование подблока датчика дождя. " +
+                "Ничего не пишется. 256 номеров — около 1–2 минут, не уходите с экрана.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        androidx.compose.material3.OutlinedTextField(
+            value = range, onValueChange = { range = it }, singleLine = true, enabled = job == null,
+            label = { Text("Диапазон DID (hex)") }, modifier = Modifier.fillMaxWidth(),
+        )
+        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (job != null) {
+                androidx.compose.material3.OutlinedButton(onClick = { job?.cancel() }, modifier = Modifier.heightIn(min = 56.dp)) { Text("Стоп") }
+            } else {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        val r = com.ccwatchdog.vag.DidProbe.parseRange(range)
+                        if (r == null) { error = "диапазон не разобран"; return@Button }
+                        error = null
+                        report = null
+                        job = scope.launch {
+                            try {
+                                report = app.liveData.exclusive { proto ->
+                                    com.ccwatchdog.vag.BcmDidProbe(proto, app.exchangeLog).probe(r.first, r.second) { did, hits ->
+                                        progress = "DID %04X · найдено %d".format(did, hits)
+                                    }
+                                }
+                                if (report == null) error = "нет связи с адаптером"
+                            } finally {
+                                progress = null
+                                job = null
+                            }
+                        }
+                    },
+                    enabled = ready,
+                    modifier = Modifier.heightIn(min = 56.dp),
+                ) { Text("Искать") }
+            }
+            report?.let { rep ->
+                androidx.compose.material3.OutlinedButton(
+                    onClick = {
+                        val name = "ccwatchdog-did-09-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date(rep.startedAt)) + ".txt"
+                        val text = com.ccwatchdog.vag.BcmDidProbe.report(rep)
+                        runCatching { context.startActivity(com.ccwatchdog.logging.ReportExporter.shareIntent(context, name, text, "text/plain", "Отправить DID")) }
+                            .onFailure {
+                                val msg = runCatching { "Сохранено: " + com.ccwatchdog.logging.ReportExporter.saveToDownloads(context, name, text) }.getOrElse { e -> "Ошибка: ${e.message}" }
+                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                    },
+                    modifier = Modifier.heightIn(min = 56.dp),
+                ) { Text("Отправить отчёт…") }
+            }
+        }
+        progress?.let { com.ccwatchdog.presentation.components.StatusChip(it, c.unverified, pulse = true) }
+        error?.let { Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium) }
+        report?.let { rep ->
+            Text(
+                "Опрошено ${rep.asked}, ответили ${rep.hits.size}" + if (rep.disconnected) " — связь потеряна, список неполный" else "",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            rep.hits.take(40).forEach { h ->
+                Text("%04X: %s".format(h.did, h.hex), fontFamily = com.ccwatchdog.presentation.theme.GaugeFont, style = MaterialTheme.typography.bodySmall)
             }
         }
     }

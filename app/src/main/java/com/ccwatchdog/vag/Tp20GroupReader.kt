@@ -83,6 +83,41 @@ class Tp20GroupReader(
         }
     }
 
+    /** Идёт перебор DID ([probeDidsAt]): разрешены чтения 22 xxxx в его диапазоне. */
+    private var didProbe: IntRange? = null
+
+    /**
+     * Перебор DID сервисом 22 по TP2.0 — поиск кодирования подблока датчика дождя (согласие владельца 18.11.2026
+     * 00:49 «Разрешаю»: только чтение, центральная электроника TP2.0 20). Положительные ответы — в [DidHit].
+     */
+    suspend fun probeDidsAt(address: Int, from: Int, to: Int, onProgress: (did: Int, hits: Int) -> Unit = { _, _ -> }): Result<Pair<List<DidHit>, Int>> {
+        require(address in DID_PROBE_TP20) { "перебор DID по адресу %02X не разрешён".format(address) }
+        require(from in 0..0xFFFF && to in from..0xFFFF) { "неверный диапазон" }
+        return openSession(address) { s ->
+            s.didProbe = from..to
+            try {
+                val hits = mutableListOf<DidHit>()
+                var asked = 0
+                var did = from
+                while (did <= to && kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive != false) {
+                    s.reopenIfNeeded("DID %04X".format(did))?.let { throw IllegalStateException("канал не открылся заново: $it") }
+                    s.keepAlive()
+                    val m = s.request(listOf(0x22, did shr 8, did and 0xFF))
+                    if (m != null && m.size >= 3 && m[0] == 0x62 && m[1] == did shr 8 && m[2] == did and 0xFF) {
+                        hits += DidHit(did, m.copyOfRange(3, m.size))
+                        log.info("DID %04X: %s".format(did, m.drop(3).joinToString(" ") { "%02X".format(it) }))
+                    }
+                    asked++
+                    if (asked % 8 == 0 || did == to) onProgress(did, hits.size)
+                    did++
+                }
+                hits.toList() to asked
+            } finally {
+                s.didProbe = null
+            }
+        }
+    }
+
     private suspend fun <T> openSession(address: Int, block: suspend (Tp20GroupReader) -> T): Result<T> {
         // Номер протокола без «A» (автопоиск): иначе первый OBD-запрос после возврата уходит в SEARCHING… на 1,5 с.
         // «B» — это наш же TP2.0 (адаптер остался в нём после прошлого сеанса или обрыва): возвращать в него нельзя —
@@ -272,18 +307,23 @@ class Tp20GroupReader(
         return readOnce(group)
     }
 
-    private suspend fun readOnce(group: Int): GroupRead {
-        if (broken || ecuClosed) {
-            noteReopenAfterProactive()
-            if (ecuClosed) {
-                trace += "перед группой $group: блок закрыл канал — открываем заново"
-            } else {
-                trace += "перед группой $group: канал открыт заново после потери кадров"
-                proto.send("A8", 2000, 0).also { if (it is AdapterResponse.Disconnected) throw Disconnected() }
-            }
-            openWithRetry(quick = true)?.let { return GroupRead.Failed(group, "канал не открылся заново: $it") }
-            broken = false
+    /** Перед запросом: блок закрыл канал или кадры потеряны — открыть заново. null — канал готов, иначе причина. */
+    private suspend fun reopenIfNeeded(what: String): String? {
+        if (!broken && !ecuClosed) return null
+        noteReopenAfterProactive()
+        if (ecuClosed) {
+            trace += "перед $what: блок закрыл канал — открываем заново"
+        } else {
+            trace += "перед $what: канал открыт заново после потери кадров"
+            proto.send("A8", 2000, 0).also { if (it is AdapterResponse.Disconnected) throw Disconnected() }
         }
+        openWithRetry(quick = true)?.let { return it }
+        broken = false
+        return null
+    }
+
+    private suspend fun readOnce(group: Int): GroupRead {
+        reopenIfNeeded("группой $group")?.let { return GroupRead.Failed(group, "канал не открылся заново: $it") }
         keepAlive()
         var r = parseOrIncomplete(group, request(listOf(0x21, group)))
         if (r is GroupRead.Negative && r.code != 0x12 && r.code != 0x31 && !sessionTried) {
@@ -397,15 +437,20 @@ class Tp20GroupReader(
      * теряет кадры: пока адаптер не слушает, шина не буферизуется (журнал 24.10.2026). Блок ждёт
      * подтверждение до 1 с (T1 = CA в его A1), так что лишние 100 мс безопасны.
      */
+    private fun isProbeRead(kwp: List<Int>): Boolean {
+        val r = didProbe ?: return false
+        return kwp.size == 3 && kwp[0] == 0x22 && ((kwp[1] shl 8) or kwp[2]) in r
+    }
+
     private suspend fun request(kwp: List<Int>): IntArray? {
-        check(allowed(kwp)) { "запрос не разрешён: $kwp" }
+        check(allowed(kwp) || isProbeRead(kwp)) { "запрос не разрешён: $kwp" }
         lostFrame = false
         val frame = dataFrame(txSeq, kwp)
         txSeq = (txSeq + 1) and 0x0F
         // Быстрый блок: группа двигателя — 26 байт = подтверждение + 4 кадра; дальше — выученное число.
         // Длина ответа на чтение ошибок заранее неизвестна — ждём с запасом.
         val first = when {
-            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == READ_F187 || kwp == READ_F197 || kwp == READ_CODING -> BURST
+            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == READ_F187 || kwp == READ_F197 || kwp == READ_CODING || isProbeRead(kwp) -> BURST
             else -> expected[kwp] ?: if (kwp[0] == 0x21) 5 else 2
         }
         var resp = tx(frame, first)
@@ -673,6 +718,9 @@ class Tp20GroupReader(
         /** Центральная электроника этой машины: TP2.0 20 (поиск 18.11.2026 00:26, 3AA937087R BCM PQ47 H++). */
         const val BCM_TP20 = 0x20
         val CODING_READ_TP20 = setOf(BCM_TP20)
+
+        /** Перебор DID (только 22, только чтение) — центральная электроника, согласие 18.11.2026. */
+        val DID_PROBE_TP20 = setOf(BCM_TP20)
 
         /** Стирание всех ошибок: KWP 14 FF 00 — только из [clearDtcs] (блоки [CLEAR_MODULES]). */
         val CLEAR_DTC = listOf(0x14, 0xFF, 0x00)

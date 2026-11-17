@@ -64,6 +64,44 @@ class BcmCodingReader(private val proto: AdapterProtocol, private val log: com.c
     }
 }
 
+/**
+ * Поиск кодирования подблока датчика дождя (RLS) у центральной электроники: перебор DID сервисом 22 по TP2.0 20
+ * (согласие владельца 18.11.2026 00:49). Только чтение. Какой DID — RLS, решается по содержимому и сверкой.
+ */
+class BcmDidProbe(
+    private val proto: AdapterProtocol,
+    private val log: com.ccwatchdog.logging.ExchangeLog,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    suspend fun probe(from: Int, to: Int, onProgress: (did: Int, hits: Int) -> Unit = { _, _ -> }): DidProbeReport {
+        val started = clock()
+        log.info("исследование DID центральной электроники (TP2.0 20): %04X–%04X, 22 — только чтение".format(from, to))
+        val r = Tp20GroupReader(proto, log).probeDidsAt(Tp20GroupReader.BCM_TP20, from, to, onProgress)
+        val (hits, asked) = r.getOrNull() ?: (emptyList<DidHit>() to 0)
+        return DidProbeReport(MODULE, from, to, hits, asked, r.exceptionOrNull() is Tp20GroupReader.Disconnected, started, clock())
+            .also { r.exceptionOrNull()?.let { e -> log.error("исследование DID 09: ${e.message}") } }
+    }
+
+    companion object {
+        /** Кодирование и смежные DID VW (0600 — кодирование самого блока). Не проверено, что подблоки здесь. */
+        const val DEFAULT_FROM = 0x0600
+        const val DEFAULT_TO = 0x06FF
+        val MODULE = VagModule(0x09, "Центральная электроника (TP2.0 20)", VagModules.NO_UDS, VagModules.NO_UDS)
+
+        fun report(r: DidProbeReport): String = buildString {
+            appendLine("CC Watchdog — DID центральной электроники 3AA937087R (TP2.0 20, сервис 22, только чтение)")
+            appendLine("Диапазон %04X–%04X, опрошено ${r.asked}, положительных ответов ${r.hits.size}".format(r.from, r.to))
+            val f = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss", java.util.Locale.ROOT)
+            appendLine("Начало ${f.format(java.util.Date(r.startedAt))}, конец ${f.format(java.util.Date(r.finishedAt))}" + if (r.disconnected) " — СВЯЗЬ ПОТЕРЯНА, список неполный" else "")
+            appendLine()
+            r.hits.forEach { h ->
+                val text = h.data.map { if (it in 0x20..0x7E) it.toChar() else '.' }.joinToString("")
+                appendLine("%04X  (%d байт)  %s  |%s|".format(h.did, h.data.size, h.hex, text))
+            }
+        }
+    }
+}
+
 /** Резервные копии кодирования (новые первыми), SharedPreferences. Одинаковое подряд не дублируется. */
 class CodingStore(private val prefs: SharedPreferences) {
     private val _list = MutableStateFlow(load())
