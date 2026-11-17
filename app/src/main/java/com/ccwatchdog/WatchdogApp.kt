@@ -133,6 +133,8 @@ class WatchdogApp : Application() {
                 else BluetoothSppTransport(this) { exchangeLog.info(it) }
             },
             log = exchangeLog,
+            // Автопереподключение после обрыва — по тому же переключателю, что и подключение при запуске.
+            autoReconnect = { behavior.behavior.value.autoConnect },
         )
     }
 

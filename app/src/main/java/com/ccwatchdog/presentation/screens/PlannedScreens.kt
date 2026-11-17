@@ -144,7 +144,11 @@ private fun BehaviorPanel() {
     val b by app.behavior.behavior.collectAsStateWithLifecycle()
     Panel(Modifier.fillMaxWidth()) {
         Text("Автоматически", style = MaterialTheme.typography.titleLarge)
-        ToggleRow("Подключаться при запуске", "К последнему адаптеру, как только открыто приложение", b.autoConnect, app.behavior::setAutoConnect)
+        ToggleRow(
+            "Подключаться сам",
+            "К последнему адаптеру при запуске; если связь оборвалась — снова через 3, 5, 10, 20, затем каждые 30 с",
+            b.autoConnect, app.behavior::setAutoConnect,
+        )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         ToggleRow(
             "Записывать поездку",

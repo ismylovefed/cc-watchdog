@@ -235,6 +235,7 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, demo: Boolea
     val c = LocalStatusColors.current
     val remembered by conn.rememberedDevice.collectAsStateWithLifecycle()
     val busy = s.phase == Phase.CONNECTING || s.phase == Phase.INITIALIZING
+    val reconnecting = busy && s.reconnectAttempt > 0
     val ready = s.phase == Phase.READY
     val color = when {
         ready -> c.ok
@@ -242,6 +243,7 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, demo: Boolea
         else -> c.live
     }
     val onClick: () -> Unit = when {
+        reconnecting -> ({ conn.disconnect() })
         busy -> ({})
         ready -> ({ conn.disconnect() })
         else -> ({ if (!conn.connectRemembered()) onOpenConnection() })
@@ -268,7 +270,7 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, demo: Boolea
                     .pressScale(src, 0.94f)
                     .clip(CircleShape)
                     .plate(CircleShape, MaterialTheme.colorScheme.surfaceContainerHighest, edge = 2.dp)
-                    .clickable(interactionSource = src, indication = ripple(color = ringColor), enabled = !busy, onClick = onClick)
+                    .clickable(interactionSource = src, indication = ripple(color = ringColor), enabled = !busy || reconnecting, onClick = onClick)
                     .drawBehind {
                         val w = 3.dp.toPx()
                         val inset = w / 2 + 1.dp.toPx()
@@ -305,6 +307,7 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, demo: Boolea
             Text(
                 when {
                     ready -> "Подключено"
+                    reconnecting -> "Переподключение…"
                     busy -> "Подключение…"
                     s.phase == Phase.NO_ECU -> "Адаптер есть, машина молчит"
                     s.phase == Phase.FAILED -> "Не удалось — ещё раз"
@@ -326,6 +329,10 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, demo: Boolea
             )
             when {
                 ready -> Text("Нажмите кружок, чтобы отключиться", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                reconnecting -> Text(
+                    "Связь оборвалась — попытка ${s.reconnectAttempt}. Кружок — перестать",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                )
                 s.phase == Phase.NO_ECU -> Text("Включите зажигание и подключитесь снова", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 s.phase == Phase.FAILED -> s.lastError?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = c.error, textAlign = TextAlign.Center, maxLines = 2) }
                 else -> Unit

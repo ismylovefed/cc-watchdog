@@ -11,7 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,11 +26,12 @@ class AdapterSessionTest {
     private val created = mutableListOf<FakeTransport>()
 
     // Отдельный scope на том же планировщике: advanceUntilIdle его прогоняет, а runTest не ждёт его завершения.
-    private fun TestScope.session(make: () -> FakeTransport) = AdapterSession(
+    private fun TestScope.session(autoReconnect: Boolean = true, make: () -> FakeTransport) = AdapterSession(
         CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob()),
         { make().also { created += it } },
         ExchangeLog(clock = { 0L }),
         clock = { 0L },
+        autoReconnect = { autoReconnect },
     )
 
     @Test fun normalConnection() = runTest {
@@ -61,6 +64,9 @@ class AdapterSessionTest {
         assertEquals(Phase.FAILED, s.state.value.phase)
         assertEquals(Check.FAIL, s.state.value.socket)
         assertTrue(s.state.value.lastError!!.contains("socket might closed"))
+        // Связи ещё не было — повторов нет.
+        assertEquals(1, created.size)
+        assertEquals(0, s.state.value.reconnectAttempt)
     }
 
     @Test fun silentAdapterFailsInit() = runTest {
@@ -96,13 +102,85 @@ class AdapterSessionTest {
         assertEquals(null, s.protocol)
     }
 
-    @Test fun linkLossAfterReady() = runTest {
-        val s = session { FakeTransport(responder = ::healthyElm) }
+    @Test fun linkLossAfterReadyWithoutAutoReconnect() = runTest {
+        val s = session(autoReconnect = false) { FakeTransport(responder = ::healthyElm) }
         s.connect(device); advanceUntilIdle()
         created.single().loseConnection()
         advanceUntilIdle()
         assertEquals(Phase.FAILED, s.state.value.phase)
         assertEquals(null, s.protocol)
+        assertEquals(1, created.size)
+    }
+
+    /** Журнал 14.11.2026 17:06: VIECAR замолчал, BLE status 8 — сеанс должен подняться сам. */
+    @Test fun linkLossAfterReadyReconnects() = runTest {
+        val s = session { FakeTransport(responder = ::healthyElm) }
+        s.connect(device); advanceUntilIdle()
+        created.single().loseConnection()
+        runCurrent()
+        val waiting = s.state.value
+        assertEquals(Phase.CONNECTING, waiting.phase)
+        assertEquals(1, waiting.reconnectAttempt)
+        assertTrue(waiting.lastError!!.startsWith("связь потеряна"))
+        assertEquals(null, s.protocol)
+        assertTrue("старый транспорт закрыт до нового", created[0].disconnected)
+        assertEquals(1, created.size)
+
+        advanceTimeBy(2_999); runCurrent()
+        assertEquals(1, created.size)
+        advanceUntilIdle()
+        assertEquals(2, created.size)
+        assertEquals(Phase.READY, s.state.value.phase)
+        assertEquals(0, s.state.value.reconnectAttempt)
+        assertTrue(s.protocol != null)
+        // Повторное подключение — тот же безопасный набор команд, что и первое.
+        assertEquals(created[0].written, created[1].written)
+    }
+
+    @Test fun reconnectBacksOffUntilAdapterIsBack() = runTest {
+        var n = 0
+        val s = session {
+            n++
+            if (n in 2..3) FakeTransport(IOException("BLE: подключение не удалось (status 133)")) { FakeReply.Silent }
+            else FakeTransport(responder = ::healthyElm)
+        }
+        s.connect(device); advanceUntilIdle()
+        created.single().loseConnection()
+        runCurrent()
+        advanceTimeBy(3_000); runCurrent() // попытка 1 — неудачно
+        assertEquals(2, created.size)
+        assertEquals(Phase.CONNECTING, s.state.value.phase)
+        assertEquals(2, s.state.value.reconnectAttempt)
+        advanceTimeBy(5_000); runCurrent() // попытка 2 — неудачно
+        assertEquals(3, created.size)
+        assertEquals(3, s.state.value.reconnectAttempt)
+        advanceTimeBy(9_999); runCurrent() // пауза 10 с ещё не вышла
+        assertEquals(3, created.size)
+        advanceUntilIdle() // попытка 3 — адаптер вернулся
+        assertEquals(4, created.size)
+        assertEquals(Phase.READY, s.state.value.phase)
+        assertEquals(0, s.state.value.reconnectAttempt)
+        assertTrue(created.take(3).all { it.disconnected })
+    }
+
+    @Test fun secondLossStartsBackoffFromBeginning() = runTest {
+        val s = session { FakeTransport(responder = ::healthyElm) }
+        s.connect(device); advanceUntilIdle()
+        created.last().loseConnection(); advanceUntilIdle()
+        created.last().loseConnection(); runCurrent()
+        assertEquals(1, s.state.value.reconnectAttempt)
+        advanceTimeBy(3_000); runCurrent()
+        assertEquals(3, created.size)
+    }
+
+    @Test fun disconnectStopsReconnecting() = runTest {
+        val s = session { FakeTransport(responder = ::healthyElm) }
+        s.connect(device); advanceUntilIdle()
+        created.single().loseConnection(); runCurrent()
+        s.disconnect(); advanceUntilIdle()
+        assertEquals(Phase.IDLE, s.state.value.phase)
+        assertEquals(0, s.state.value.reconnectAttempt)
+        assertEquals(1, created.size)
     }
 
     @Test fun reconnectUsesFreshTransport() = runTest {
