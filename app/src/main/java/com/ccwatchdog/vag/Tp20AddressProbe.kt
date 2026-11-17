@@ -41,7 +41,11 @@ object ModuleIdentity {
         Component("J362", "Иммобилайзер", true),
         Component("IMMO", "Иммобилайзер", true),
         Component("J519", "Центральная электроника (блок бортовой сети)", false),
+        Component("BCM", "Центральная электроника (блок бортовой сети)", false),
         Component("J533", "Шлюз", false),
+        Component("GATEWAY", "Шлюз", false),
+        // 21 у этой машины: «3AA959433B 0638 KSG PQ47 ELV 043» — Komfortsteuergerät (поиск 17.11.2026).
+        Component("KSG", "Центральный блок комфорта", false),
         Component("J285", "Комбинация приборов", false),
         Component("J255", "Климат", false),
         Component("J393", "Центральный блок комфорта", false),
@@ -111,7 +115,7 @@ class Tp20AddressProbe(private val proto: AdapterProtocol, private val log: Exch
                     digit = false
                     r = cmd(frame) ?: return Result.failure(Tp20GroupReader.Disconnected())
                 }
-                val f = Tp20Client.frames(r).firstOrNull { it.size >= 2 && it[1] in 0xD0..0xDF } ?: continue
+                val f = setupAnswer(r, a) ?: continue
                 log.info("поиск TP2.0: адрес %02X ответил %02X".format(a, f[1]))
                 found += FoundModule(a, f[1])
                 // Канал дан — сразу закрываем, блок не должен ждать тестер.
@@ -131,17 +135,44 @@ class Tp20AddressProbe(private val proto: AdapterProtocol, private val log: Exch
             when {
                 res.exceptionOrNull() is Tp20GroupReader.Disconnected -> return Result.failure(res.exceptionOrNull()!!)
                 res.isFailure -> f.copy(note = res.exceptionOrNull()?.message)
-                else -> {
-                    val msg = res.getOrNull()
-                    f.copy(
-                        identification = msg?.let { Tp20Client.kwpText(it) },
-                        raw = msg?.joinToString(" ") { "%02X".format(it) },
-                        note = if (msg == null) "опознание: нет ответа" else if (msg.firstOrNull() == 0x7F) "опознание: отказ %02X".format(msg.getOrElse(2) { 0 }) else null,
-                    )
-                }
+                else -> describe(f, res.getOrThrow())
             }
         }
         return Result.success(out)
+    }
+
+    /**
+     * Ответ блока на открытие канала: только кадр с CAN ID 0x200 + [a]. Поиск 17.11.2026 без этой проверки принял
+     * запоздавший ответ предыдущего блока за ответ следующего адреса (03→04, 09→0A, 14→15 …).
+     */
+    private fun setupAnswer(r: AdapterResponse, a: Int): IntArray? {
+        val want = "%03X".format(0x200 + a)
+        return (r as? AdapterResponse.Lines)?.lines.orEmpty().mapNotNull { line ->
+            val t = line.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (t.size < 3 || !t[0].equals(want, ignoreCase = true)) return@mapNotNull null
+            t.drop(1).map { it.toIntOrNull(16) ?: return@mapNotNull null }.toIntArray()
+        }.firstOrNull { it.size >= 2 && it[1] in 0xD0..0xDF }
+    }
+
+    private fun describe(f: FoundModule, id: Tp20GroupReader.Ident): FoundModule {
+        fun hex(m: IntArray?) = m?.joinToString(" ") { "%02X".format(it) }
+        fun ascii(m: IntArray?) = m?.takeIf { it.size > 3 && it[0] == 0x62 }?.drop(3)
+            ?.map { if (it in 0x20..0x7E) it.toChar() else ' ' }?.joinToString("")?.replace(Regex("\\s+"), " ")?.trim()?.ifEmpty { null }
+        fun why(m: IntArray?) = when {
+            m == null -> "нет ответа"
+            m.firstOrNull() == 0x7F -> "отказ %02X".format(m.getOrElse(2) { 0 })
+            else -> "ответ ${hex(m)}"
+        }
+        val kwp = id.kwp9b
+        if (kwp != null && kwp.firstOrNull() == 0x5A) return f.copy(identification = Tp20Client.kwpText(kwp), raw = hex(kwp))
+        val part = ascii(id.f187)
+        val system = ascii(id.f197)
+        val raw = listOfNotNull(hex(kwp)?.let { "1A 9B: $it" }, hex(id.f187)?.let { "F187: $it" }, hex(id.f197)?.let { "F197: $it" })
+        return f.copy(
+            identification = listOfNotNull(part, system).joinToString(" ").ifEmpty { null },
+            raw = raw.joinToString("; ").ifEmpty { null },
+            note = if (part == null && system == null) "опознание: 1A 9B — ${why(kwp)}; 22 F187 — ${why(id.f187)}; 22 F197 — ${why(id.f197)}" else null,
+        )
     }
 
     /** null — связь потеряна. */
