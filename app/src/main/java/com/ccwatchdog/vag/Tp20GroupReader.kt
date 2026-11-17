@@ -50,13 +50,21 @@ class Tp20GroupReader(
         return openSession(address, block)
     }
 
+    /** Ответы на опознание: 1A 9B, а если блок его не поддерживает — 22 F187 (номер детали) и 22 F197 (система). */
+    class Ident(val kwp9b: IntArray?, val f187: IntArray? = null, val f197: IntArray? = null)
+
     /**
-     * Опознание по любому адресу TP2.0 — поиск блоков (согласие владельца 17.11.2026: канал, 1A 9B, закрытие).
-     * Сырые байты ответа 5A 9B; группы и ошибки по таким адресам не читаются (проверки в [read]/[readDtcs]).
+     * Опознание по любому адресу TP2.0 — поиск блоков (согласие владельца 17.11.2026: канал, 1A 9B, закрытие;
+     * 18.11.2026 в TG: при отказе 1A 9B — чтение 22 F187/F197). Группы и ошибки по таким адресам не читаются
+     * (проверки в [read]/[readDtcs]).
      */
-    suspend fun identifyAt(address: Int): Result<IntArray?> {
+    suspend fun identifyAt(address: Int): Result<Ident> {
         require(address in Tp20AddressProbe.RANGE) { "адрес %02X вне поиска".format(address) }
-        return openSession(address) { s -> s.keepAlive(); s.request(IDENTIFY) }
+        return openSession(address) { s ->
+            s.keepAlive()
+            val kwp = s.request(IDENTIFY)
+            if (kwp != null && kwp.firstOrNull() == 0x5A) Ident(kwp) else Ident(kwp, s.request(READ_F187), s.request(READ_F197))
+        }
     }
 
     private suspend fun <T> openSession(address: Int, block: suspend (Tp20GroupReader) -> T): Result<T> {
@@ -373,7 +381,7 @@ class Tp20GroupReader(
         // Быстрый блок: группа двигателя — 26 байт = подтверждение + 4 кадра; дальше — выученное число.
         // Длина ответа на чтение ошибок заранее неизвестна — ждём с запасом.
         val first = when {
-            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY -> BURST
+            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == READ_F187 || kwp == READ_F197 -> BURST
             else -> expected[kwp] ?: if (kwp[0] == 0x21) 5 else 2
         }
         var resp = tx(frame, first)
@@ -630,15 +638,20 @@ class Tp20GroupReader(
         /** Опознание блока: KWP 1A 9B (чтение идентификации). */
         val IDENTIFY = listOf(0x1A, 0x9B)
 
+        /** Опознание блоков, не знающих 1A 9B (поиск 17.11.2026: 1F, 20, 28, 33 — «7F 1A 11»), согласие 18.11.2026. */
+        val READ_F187 = listOf(0x22, 0xF1, 0x87)
+        val READ_F197 = listOf(0x22, 0xF1, 0x97)
+
         /** Стирание всех ошибок: KWP 14 FF 00 — только из [clearDtcs] (блоки [CLEAR_MODULES]). */
         val CLEAR_DTC = listOf(0x14, 0xFF, 0x00)
 
         /** Стирание ошибок — согласие владельца 29.10.2026: все блоки списка, кроме [DtcClearer.EXCLUDED] (подушки). */
         val CLEAR_MODULES: Set<Int> get() = DTC_MODULES - DtcClearer.EXCLUDED
 
-        /** Группы, ошибки (чтение и стирание всех), опознание и стандартная сессия. Запись, адаптации — нет. */
+        /** Группы, ошибки (чтение и стирание всех), опознание (1A 9B, 22 F187/F197) и стандартная сессия. Запись, адаптации — нет. */
         fun allowed(kwp: List<Int>) =
-            (kwp.size == 2 && kwp[0] == 0x21 && kwp[1] in 1..255) || kwp == listOf(0x10, 0x89) || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == CLEAR_DTC
+            (kwp.size == 2 && kwp[0] == 0x21 && kwp[1] in 1..255) || kwp == listOf(0x10, 0x89) || kwp in DTC_REQUESTS || kwp == IDENTIFY ||
+                kwp == READ_F187 || kwp == READ_F197 || kwp == CLEAR_DTC
 
         /** Последний кадр сообщения (ждёт подтверждения): `1s LL LL KWP…`. */
         fun dataFrame(seq: Int, kwp: List<Int>) =

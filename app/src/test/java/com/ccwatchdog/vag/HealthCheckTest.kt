@@ -113,6 +113,8 @@ class HealthCheckTest {
         assertNull(r.item("k2_reserve")!!.verdict)
         assertEquals(9.4, r.v("dsg_oil")!!, 1e-9)
         assertEquals("°C", r.item("dsg_oil")!!.unit)
+        // Ниже нуля формула 9F занижает (17.11.2026: −21 при +0,5 за бортом) — не «сверено».
+        assertEquals(SupportStatus.UNVERIFIED, r.item("dsg_oil")!!.status)
     }
 
     @Test fun lowClutchReserveIsAttention() {

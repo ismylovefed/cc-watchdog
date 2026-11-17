@@ -82,6 +82,47 @@ class Tp20AddressProbeTest {
         assertTrue("ATAR" in bus.sent && "ATSP6" in bus.sent)
     }
 
+    /** Как 1F/20/28/33 на машине 17.11.2026: 1A 9B — «7F 1A 11», тогда номер детали и система — по 22 F187/F197. */
+    @Test fun modulesWithout1A9BAreIdentifiedByF187AndF197() = runTest {
+        // Ответы F187/F197 — данные теста, не машины.
+        val bcm = FakeTp20Ecu(0x20) { req ->
+            when (req) {
+                listOf(0x1A, 0x9B) -> listOf(0x7F, 0x1A, 0x11)
+                listOf(0x22, 0xF1, 0x87) -> listOf(0x62, 0xF1, 0x87) + "TEST000001".map { it.code }
+                listOf(0x22, 0xF1, 0x97) -> listOf(0x62, 0xF1, 0x97) + "BCM PQ46".map { it.code }
+                else -> listOf(0x7F, req[0], 0x11)
+            }
+        }
+        val silent = FakeTp20Ecu(0x28) { req -> listOf(0x7F, req[0], 0x11) }
+        val bus = FakeBus(mapOf(0x20 to bcm, 0x28 to silent))
+        val found = Tp20AddressProbe(bus, ExchangeLog(clock = { 0L })).sweep(0x1E..0x29).getOrThrow()
+        val b = found.first { it.address == 0x20 }
+        assertEquals("TEST000001 BCM PQ46", b.identification)
+        assertEquals("BCM", b.component!!.code)
+        assertTrue(b.raw!!.contains("F187: 62 F1 87"))
+        val s = found.first { it.address == 0x28 }
+        assertNull(s.identification)
+        assertTrue(s.note!!.contains("22 F187 — отказ 11"))
+        // В блоки ушли только опознания.
+        val allowed = setOf(listOf(0x1A, 0x9B), listOf(0x22, 0xF1, 0x87), listOf(0x22, 0xF1, 0x97))
+        assertTrue((bcm.kwp + silent.kwp).all { it in allowed })
+    }
+
+    /** Запоздавший ответ предыдущего блока (CAN ID 0x203) не принимается за ответ адреса 04. */
+    @Test fun lateAnswerFromPreviousAddressIsIgnored() = runTest {
+        val abs = ecu(0x03, J500_IDENT)
+        val bus = object : AdapterProtocol {
+            val inner = FakeBus(mapOf(0x03 to abs))
+            override suspend fun initialize(onStep: (InitStep) -> Unit) = inner.initialize(onStep)
+            override suspend fun sendNoWait(command: String, timeoutMs: Long) = inner.sendNoWait(command, timeoutMs)
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse =
+                if (command.startsWith("04C0")) AdapterResponse.Lines(listOf("203 00 D0 00 03 40 07 01"), "203 00 D0 00 03 40 07 01")
+                else inner.send(command, timeoutMs, retries)
+        }
+        val found = Tp20AddressProbe(bus, ExchangeLog(clock = { 0L })).sweep(0x01..0x06).getOrThrow()
+        assertEquals(listOf(0x03), found.map { it.address })
+    }
+
     @Test fun silentBusFindsNothing() = runTest {
         val bus = FakeBus(emptyMap())
         val found = Tp20AddressProbe(bus, ExchangeLog(clock = { 0L })).sweep(0x01..0x10).getOrThrow()
