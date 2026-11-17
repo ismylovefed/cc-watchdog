@@ -100,6 +100,8 @@ fun VagSection(ready: Boolean, onOpenConnection: () -> Unit, vm: VagViewModel = 
             ui.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.error) }
         }
 
+        AddressSearchPanel(ready && !ui.scanning)
+
         GroupsSection(ready)
 
         ProbePanel(ready, ui, vm)
@@ -232,7 +234,9 @@ fun ModuleCard(
     onClear: () -> Unit = {},
 ) {
     val c = LocalStatusColors.current
-    val critical = VagModules.ALL.firstOrNull { it.address == m.address }?.critical == true
+    // Опознание важнее подписи адреса: 08.11.2026 «09» ответил как J500 (усилитель руля).
+    val actual = com.ccwatchdog.vag.ModuleIdentity.mismatch(m.name, m.identification)
+    val critical = VagModules.ALL.firstOrNull { it.address == m.address }?.critical == true || actual?.critical == true
     val clearAllowed = DtcClearer.allowed(m.address)
     var confirm by remember { mutableStateOf(false) }
     if (confirm) ClearModuleDialog(m, critical, onDismiss = { confirm = false }, onConfirm = { confirm = false; onClear() })
@@ -247,6 +251,13 @@ fun ModuleCard(
                     else -> "Ошибка проверки"
                 },
                 capColor(m.status),
+            )
+        }
+        actual?.let {
+            Text(
+                "По опознанию это не «${m.name}», а ${it.name} (${it.code}): адрес TP2.0 не совпадает с номером блока.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = c.unverified,
             )
         }
         if (critical) {

@@ -47,6 +47,19 @@ class Tp20GroupReader(
         // Канал — к любому блоку согласованного списка (опознание 1A 9B при сканировании, 22.10.2026);
         // группы — только 01/02, ошибки — все блоки списка (проверка в read/readDtcs).
         require(address in VagModules.ALL.map { it.address }) { "блок %02X не разрешён".format(address) }
+        return openSession(address, block)
+    }
+
+    /**
+     * Опознание по любому адресу TP2.0 — поиск блоков (согласие владельца 17.11.2026: канал, 1A 9B, закрытие).
+     * Сырые байты ответа 5A 9B; группы и ошибки по таким адресам не читаются (проверки в [read]/[readDtcs]).
+     */
+    suspend fun identifyAt(address: Int): Result<IntArray?> {
+        require(address in Tp20AddressProbe.RANGE) { "адрес %02X вне поиска".format(address) }
+        return openSession(address) { s -> s.keepAlive(); s.request(IDENTIFY) }
+    }
+
+    private suspend fun <T> openSession(address: Int, block: suspend (Tp20GroupReader) -> T): Result<T> {
         // Номер протокола без «A» (автопоиск): иначе первый OBD-запрос после возврата уходит в SEARCHING… на 1,5 с.
         // «B» — это наш же TP2.0 (адаптер остался в нём после прошлого сеанса или обрыва): возвращать в него нельзя —
         // OBD и UDS тогда получают только NO DATA (журналы 07.11.2026: 65 × ATSPB, приборы без данных после экрана

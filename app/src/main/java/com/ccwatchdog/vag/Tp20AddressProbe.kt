@@ -1,0 +1,169 @@
+package com.ccwatchdog.vag
+
+import com.ccwatchdog.logging.ExchangeLog
+import com.ccwatchdog.obd.elm.AdapterProtocol
+import com.ccwatchdog.obd.elm.AdapterResponse
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Блок, ответивший на открытие канала TP2.0 по адресу [address].
+ * [answer] — байт ответа (D0 — канал дан, D7/D8 — занят). [identification] — текст 1A 9B, [raw] — его байты.
+ */
+data class FoundModule(
+    val address: Int,
+    val answer: Int,
+    val identification: String? = null,
+    val raw: String? = null,
+    val note: String? = null,
+) {
+    /** Номер детали — первое слово опознания (у этой машины: «06J906027D», «5N1909144P», «3AA614109AQ»). */
+    val partNumber: String? get() = identification?.split(' ')?.firstOrNull()?.takeIf { it.length >= 9 }
+
+    val component: ModuleIdentity.Component? get() = ModuleIdentity.component(identification)
+}
+
+/**
+ * Что за блок — по обозначению в опознании (J-номера VW: J104 ABS, J500 усилитель руля…). Только для подписи
+ * и предупреждения; разрешения на запись по этой таблице не выдаются.
+ */
+object ModuleIdentity {
+    data class Component(val code: String, val name: String, val critical: Boolean)
+
+    private val TABLE = listOf(
+        Component("J104", "ABS/ESP", true),
+        Component("J234", "Подушки безопасности", true),
+        Component("J500", "Усилитель руля", true),
+        Component("J540", "Стояночный тормоз", true),
+        Component("J362", "Иммобилайзер", true),
+        Component("IMMO", "Иммобилайзер", true),
+        Component("J519", "Центральная электроника (блок бортовой сети)", false),
+        Component("J533", "Шлюз", false),
+        Component("J285", "Комбинация приборов", false),
+        Component("J255", "Климат", false),
+        Component("J393", "Центральный блок комфорта", false),
+        Component("J527", "Электроника рулевой колонки", false),
+        Component("J386", "Дверь водителя", false),
+        Component("J387", "Дверь пассажира", false),
+        Component("J446", "Помощь при парковке", false),
+        Component("J250", "Демпферы (DCC)", false),
+    )
+
+    /** Обозначение в тексте опознания: «J500__APA-BS» → J500, «… IMMO 043» → IMMO. */
+    fun component(identification: String?): Component? {
+        val t = identification?.uppercase() ?: return null
+        return TABLE.firstOrNull { c -> Regex("(^|[^A-Z0-9])${c.code}([^0-9]|$)").containsMatchIn(t) }
+    }
+
+    /** Опознание говорит о другом блоке, чем подпись адреса в списке (сканирование 08.11.2026: «09» = J500). */
+    fun mismatch(moduleName: String, identification: String?): Component? {
+        val c = component(identification) ?: return null
+        return c.takeIf { !moduleName.contains(it.name, ignoreCase = true) && !it.name.contains(moduleName, ignoreCase = true) }
+    }
+
+    fun toJson(list: List<FoundModule>): String = JSONArray().apply {
+        list.forEach { f ->
+            put(
+                JSONObject().put("a", f.address).put("ans", f.answer).put("id", f.identification ?: JSONObject.NULL)
+                    .put("raw", f.raw ?: JSONObject.NULL).put("note", f.note ?: JSONObject.NULL),
+            )
+        }
+    }.toString()
+
+    fun fromJson(s: String?): List<FoundModule> = runCatching {
+        val a = JSONArray(s ?: return emptyList())
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            fun str(k: String) = if (o.isNull(k)) null else o.getString(k)
+            FoundModule(o.getInt("a"), o.getInt("ans"), str("id"), str("raw"), str("note"))
+        }
+    }.getOrDefault(emptyList())
+}
+
+/**
+ * Поиск блоков по адресам TP2.0 (согласие владельца 17.11.2026): в каждый адрес — только открытие канала
+ * (`<адрес> C0 00 10 00 03 01`), ответивший канал сразу закрывается (A8). Потом у найденных — опознание 1A 9B
+ * через обычный сеанс ([Tp20GroupReader.identifyAt]). Ничего не пишется.
+ * Зачем: на этой машине адрес TP2.0 не всегда равен номеру блока VCDS (08.11.2026: «09» ответил как J500 —
+ * усилитель руля, «14» — иммобилайзер), а центральная электроника (J519) не нашлась.
+ */
+class Tp20AddressProbe(private val proto: AdapterProtocol, private val log: ExchangeLog) {
+
+    suspend fun sweep(range: IntRange = RANGE, onProgress: (String) -> Unit = {}): Result<List<FoundModule>> {
+        val found = mutableListOf<FoundModule>()
+        val saved = (proto.send("ATDPN", 2000, 1) as? AdapterResponse.Lines)?.lines?.firstOrNull()?.trim()?.removePrefix("A")
+            ?.takeIf { it.matches(Regex("[0-9AC]")) } ?: Tp20GroupReader.OBD_PROTOCOL
+        try {
+            for (c in SETUP) {
+                val r = cmd(c) ?: return Result.failure(Tp20GroupReader.Disconnected())
+                if (r !is AdapterResponse.Lines) return Result.failure(IllegalStateException("адаптер не принял $c (${Tp20Client.rawText(r)})"))
+            }
+            var digit = true
+            for (a in range) {
+                onProgress("адрес %02X (%d из %d), найдено %d".format(a, a - range.first + 1, range.count(), found.size))
+                cmd("ATCRA%03X".format(0x200 + a)) ?: return Result.failure(Tp20GroupReader.Disconnected())
+                val frame = "%02XC00010000301".format(a)
+                var r = cmd(if (digit) frame + "1" else frame) ?: return Result.failure(Tp20GroupReader.Disconnected())
+                if (digit && r is AdapterResponse.Error && r.message.contains("не распознана")) {
+                    digit = false
+                    r = cmd(frame) ?: return Result.failure(Tp20GroupReader.Disconnected())
+                }
+                val f = Tp20Client.frames(r).firstOrNull { it.size >= 2 && it[1] in 0xD0..0xDF } ?: continue
+                log.info("поиск TP2.0: адрес %02X ответил %02X".format(a, f[1]))
+                found += FoundModule(a, f[1])
+                // Канал дан — сразу закрываем, блок не должен ждать тестер.
+                Tp20Client.parseSetup(f)?.let { (tx, _) ->
+                    cmd("ATSH%03X".format(tx)) ?: return Result.failure(Tp20GroupReader.Disconnected())
+                    cmd("A8") ?: return Result.failure(Tp20GroupReader.Disconnected())
+                    cmd("ATSH200") ?: return Result.failure(Tp20GroupReader.Disconnected())
+                }
+            }
+        } finally {
+            withContext(NonCancellable) { restore(saved) }
+        }
+        // Опознание найденных — обычным сеансом (полная настройка канала, подтверждения, закрытие, возврат адаптера).
+        val out = found.mapIndexed { i, f ->
+            onProgress("опознание %02X (%d из %d)".format(f.address, i + 1, found.size))
+            val res = Tp20GroupReader(proto, log).identifyAt(f.address)
+            when {
+                res.exceptionOrNull() is Tp20GroupReader.Disconnected -> return Result.failure(res.exceptionOrNull()!!)
+                res.isFailure -> f.copy(note = res.exceptionOrNull()?.message)
+                else -> {
+                    val msg = res.getOrNull()
+                    f.copy(
+                        identification = msg?.let { Tp20Client.kwpText(it) },
+                        raw = msg?.joinToString(" ") { "%02X".format(it) },
+                        note = if (msg == null) "опознание: нет ответа" else if (msg.firstOrNull() == 0x7F) "опознание: отказ %02X".format(msg.getOrElse(2) { 0 }) else null,
+                    )
+                }
+            }
+        }
+        return Result.success(out)
+    }
+
+    /** null — связь потеряна. */
+    private suspend fun cmd(c: String): AdapterResponse? {
+        val r = proto.send(c, 3000, 0)
+        return if (r is AdapterResponse.Disconnected) null else r
+    }
+
+    private suspend fun restore(saved: String) {
+        for (c in listOf("ATCAF1", "ATCFC1", "ATAT1", "ATST32", "ATAR", "ATSP$saved")) {
+            for (attempt in 0 until 4) {
+                val r = runCatching { proto.send(c, 2000, 1) }.getOrNull()
+                if (r is AdapterResponse.Disconnected) return
+                if ((r as? AdapterResponse.Lines)?.lines?.any { it.contains("OK") } == true) break
+                delay(150)
+            }
+        }
+    }
+
+    companion object {
+        /** Ответ приходит на 0x200 + адрес; 00 и FF не трогаем. */
+        val RANGE = 0x01..0xFE
+        private val SETUP = listOf("ATH1", "ATPBC001", "ATSPB", "ATCAF0", "ATCFC0", "ATAT0", "ATST19", "ATSH200")
+    }
+}
