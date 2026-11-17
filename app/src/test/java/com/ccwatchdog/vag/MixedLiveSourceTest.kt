@@ -53,7 +53,8 @@ class MixedLiveSourceTest {
         testScheduler.advanceUntilIdle()
         assertTrue(job.isCancelled)
         val st = engine.state.value
-        assertEquals(9.4, st.readings.getValue(ReadKey(TpPids.GEARBOX, TpPids.pid(11, 1))).value!!, 0.01)
+        // 9F 5E 80: по таблице 9,4 °C; в приборы идёт по калибровке холодных пусков ([DsgOilCalibration.current]).
+        assertEquals(DsgOilCalibration.current.of(94), st.readings.getValue(ReadKey(TpPids.GEARBOX, TpPids.pid(11, 1))).value!!, 0.01)
         assertEquals(765.5, st.readings.getValue(ReadKey("7E8", 0x0C)).value!!, 0.01) // (256·0B + F6)/4 — считает движок
         assertEquals(95.0, st.readings.getValue(ReadKey(ClusterPids.ECU, ClusterPids.OIL)).value!!, 0.0)
         // Канал открыт один раз, OBD и щиток — «в стороне» с возвратом заголовка канала; закрытие — только в конце.

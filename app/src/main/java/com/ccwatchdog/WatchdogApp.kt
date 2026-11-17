@@ -43,6 +43,7 @@ class WatchdogApp : Application() {
         com.ccwatchdog.vag.ClusterLiveSource(appScope, liveData, exchangeLog).start()
         com.ccwatchdog.vag.MixedLiveSource(appScope, liveData, exchangeLog).start()
         alerts.start()
+        dsgOilCollector.start()
         appScope.launch { liveData.state.collect { peaks.update(it.readings) } }
         appScope.launch { behavior.behavior.collect { com.ccwatchdog.vag.Tp20GroupReader.fastAckDefault = it.fastAck } }
         startBackgroundJobs()
@@ -85,6 +86,9 @@ class WatchdogApp : Application() {
             session.state.map { it.phase }.distinctUntilChanged().collect { phase ->
                 if (phase == com.ccwatchdog.obd.Phase.READY) {
                     kotlinx.coroutines.delay(1500) // дать опросу приборов выйти на обнаружение блоков
+                    // ОЖ и впуск в момент подключения — для калибровки масла DSG по холодному пуску (OBD 01 05/0F, чтение).
+                    runCatching { liveData.exclusive { dsgOilCollector.readStart(it, System.currentTimeMillis()) } }
+                        .onFailure { exchangeLog.error("температуры при подключении: ${it.message}") }
                     runCatching { liveData.exclusive { com.ccwatchdog.vehicle.VehicleIdReader(it).read() } }
                         .onFailure { exchangeLog.error("идентификация (09 02): ${it.message}") }
                         .getOrNull()?.let(vehicle::apply)
@@ -152,6 +156,10 @@ class WatchdogApp : Application() {
     }
 
     val dashboards by lazy { DashboardStore(getSharedPreferences("dashboards", Context.MODE_PRIVATE)) }
+
+    /** Калибровка масла DSG по холодным пускам (владелец 18.11.2026). */
+    val dsgOil by lazy { com.ccwatchdog.data.DsgOilStore(getSharedPreferences("dsg_oil", Context.MODE_PRIVATE), exchangeLog) }
+    val dsgOilCollector by lazy { com.ccwatchdog.data.DsgOilCollector(appScope, liveData, dsgOil) }
 
     val vehicle by lazy { com.ccwatchdog.data.VehicleStore(getSharedPreferences("vehicle", Context.MODE_PRIVATE)) }
 

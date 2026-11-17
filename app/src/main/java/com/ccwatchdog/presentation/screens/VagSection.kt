@@ -237,7 +237,8 @@ fun ModuleCard(
     // Опознание важнее подписи адреса: 08.11.2026 «09» ответил как J500 (усилитель руля).
     val actual = com.ccwatchdog.vag.ModuleIdentity.mismatch(m.name, m.identification)
     val critical = VagModules.ALL.firstOrNull { it.address == m.address }?.critical == true || actual?.critical == true
-    val clearAllowed = DtcClearer.allowed(m.address)
+    // Стирание запрещено у подушек — и по адресу (15), и по опознанию (J234; на этой машине подушки — TP2.0 05).
+    val clearAllowed = DtcClearer.allowed(m.address) && com.ccwatchdog.vag.ModuleIdentity.component(m.identification)?.code != "J234"
     var confirm by remember { mutableStateOf(false) }
     if (confirm) ClearModuleDialog(m, critical, onDismiss = { confirm = false }, onConfirm = { confirm = false; onClear() })
     Panel(modifier.fillMaxWidth().animateContentSize(tween(Motion.STATE, easing = Motion.Standard))) {

@@ -63,8 +63,13 @@ class HealthCheckTest {
         93 to listOf(g(93, e093)),
     )
 
-    private fun report(at: Long = 1000L, engine: Map<Int, List<GroupRead>> = engine(), dtc: KwpDtcRead? = KwpDtcRead.Ok(emptyList())) =
-        HealthCheck.build(at, engine, gearbox, dtc, KwpDtcRead.Ok(listOf(KwpDtc(0x1570, 0x20))), emptyList())
+    private fun report(
+        at: Long = 1000L,
+        engine: Map<Int, List<GroupRead>> = engine(),
+        dtc: KwpDtcRead? = KwpDtcRead.Ok(emptyList()),
+        gb: Map<Int, List<GroupRead>> = gearbox,
+        oil: DsgOilCalibration.Formula = DsgOilCalibration.TABLE,
+    ) = HealthCheck.build(at, engine, gb, dtc, KwpDtcRead.Ok(listOf(KwpDtc(0x1570, 0x20))), emptyList(), oil)
 
     private fun HealthReport.v(key: String) = item(key)!!.value
 
@@ -174,6 +179,20 @@ class HealthCheckTest {
         assertTrue(t.contains("было [51 00 02]"))
         assertTrue(t.contains("ДВИГАТЕЛЬ") && t.contains("КОРОБКА"))
         assertTrue(t.contains("P1570"))
+    }
+
+    /** Масло DSG — по калибровке; на холодной после стоянки (ОЖ ≈ впуск) проверка даёт точку калибровки. */
+    @Test fun dsgOilUsesCalibrationAndColdCheckGivesPoint() {
+        val cold = engine(e001 = "01 C8 13 | 05 0A 65") + (4 to listOf(g(4, "01 C8 13 | 15 5E 91 | 05 0A 65 | 05 0A 64"))) // ОЖ 1,0; впуск (004.4) 0,0 °C
+        val coldBox = gearbox + (11 to listOf(g(11, "9F 2A 7F | 9F 3E 7F"))) // R = −214
+        val r = report(engine = cold, gb = coldBox, oil = DsgOilCalibration.fit(listOf(DsgOilCalibration.SEED)))
+        assertEquals(-21.4 + 23.1, r.v("dsg_oil")!!, 1e-9)
+        assertTrue(r.item("dsg_oil")!!.note!!.contains("оценка"))
+        val p = HealthCheck.oilPoint(r)!!
+        assertEquals(-214, p.raw)
+        assertEquals(0.5, p.refC, 1e-9)
+        // Прогретый мотор — не точка.
+        assertNull(HealthCheck.oilPoint(report()))
     }
 
     /** Пробег (тип 24): 093.8 = 187 400 км, как счётчик 027.5 × 10. */

@@ -40,6 +40,8 @@ data class HealthReport(
     val gearboxDtcs: Int?,
     val items: List<HealthItem>,
     val notes: List<String>,
+    /** Впуск (004.4, сверено с OBD 0F) — для точки калибровки масла DSG на холодной. */
+    val intake: Double? = null,
 ) {
     /** Мотор заведён и прогрет — только такие проверки честно сравнивать между собой. */
     val comparable: Boolean get() = (rpm ?: 0.0) >= HealthCheck.MIN_RPM && (coolant ?: 0.0) >= HealthCheck.MIN_COOLANT
@@ -106,7 +108,7 @@ object HealthCheck {
     private val GEARBOX_SPECS = listOf(
         // Выше нуля формула 9F сходится (24.10), ниже — нет: после ночи при −0,5…+0,5 °C за бортом показывает −21…−24
         // (08.11, 17.11.2026). До сверки с ВАСЕЙ — «не сверено».
-        Spec("dsg_oil", GEARBOX, 11, 1, "Масло коробки (G510)", U, 1, setOf(0x9F), Agg.LAST, "формула 9F ниже 0 °C не сверена (на холодной занижает до ~−20)", unit = "°C"),
+        Spec("dsg_oil", GEARBOX, 11, 1, "Масло коробки (G510)", U, 1, setOf(0x9F), Agg.LAST, null, unit = "°C"),
     )
 
     /** Пункты по прочитанным группам. [engine]/[gearbox] — все чтения каждой группы по порядку. */
@@ -117,6 +119,7 @@ object HealthCheck {
         engineDtcs: KwpDtcRead?,
         gearboxDtcs: KwpDtcRead?,
         notes: List<String>,
+        oil: DsgOilCalibration.Formula = DsgOilCalibration.current,
     ): HealthReport {
         val out = mutableListOf<HealthItem>()
         val allNotes = notes.toMutableList()
@@ -147,7 +150,7 @@ object HealthCheck {
         }
         out += dtcItem("engine_dtc", ENGINE, "Ошибки двигателя", "01 · KWP 18", engineDtcs)
 
-        GEARBOX_SPECS.forEach { out += item(it, gearbox) }
+        GEARBOX_SPECS.forEach { out += item(it, gearbox, oil) }
         val last = gearbox.mapValues { (_, l) -> l.lastOrNull { it is GroupRead.Ok } ?: l.last() }
         val (r1, r2) = KwpGroups.clutchReserve(last)
         val (g1, g2) = KwpGroups.clutchGap(last)
@@ -165,7 +168,7 @@ object HealthCheck {
                 coolant == null || coolant < MIN_COOLANT -> allNotes += "мотор не прогрет (ОЖ ниже ${MIN_COOLANT.toInt()} °C) — с другими проверками не сравниваем"
             }
         }
-        return HealthReport(at, rpm, coolant, count(engineDtcs), count(gearboxDtcs), out, allNotes)
+        return HealthReport(at, rpm, coolant, count(engineDtcs), count(gearboxDtcs), out, allNotes, intake = mean(engine[4], 4, setOf(0x05)))
     }
 
     /** Сравнение с прошлой проверкой по ключам пунктов. */
@@ -182,10 +185,16 @@ object HealthCheck {
     fun previousFor(current: HealthReport, history: List<HealthReport>): HealthReport? =
         if (!current.comparable) null else history.filter { it.at < current.at && it.comparable }.maxByOrNull { it.at }
 
-    private fun item(s: Spec, reads: Map<Int, List<GroupRead>>): HealthItem {
+    /** Точка калибровки масла DSG, если проверка была на холодной после стоянки ([DsgOilCalibration.coldPoint]). */
+    fun oilPoint(r: HealthReport): DsgOilCalibration.Point? = DsgOilCalibration.coldPoint(
+        DsgOilCalibration.rawFromText(r.item("dsg_oil")?.raw), r.coolant, r.intake, null, r.at, "холодный пуск, проверка здоровья",
+    )
+
+    private fun item(s: Spec, reads: Map<Int, List<GroupRead>>, oil: DsgOilCalibration.Formula = DsgOilCalibration.TABLE): HealthItem {
         val fields = reads[s.group].orEmpty().mapNotNull { (it as? GroupRead.Ok)?.fields?.getOrNull(s.field - 1) }
         val good = fields.filter { s.types == null || it.type in s.types }
-        val nums = good.mapNotNull { it.number }
+        val isOil = s.key == "dsg_oil"
+        val nums = if (isOil) good.mapNotNull { DsgOilCalibration.value(it, oil) } else good.mapNotNull { it.number }
         val value = when {
             nums.isEmpty() -> null
             s.agg == Agg.LAST -> nums.last()
@@ -194,7 +203,7 @@ object HealthCheck {
         val unit = s.unit ?: good.lastOrNull()?.decode()?.second?.takeIf { it != "биты" } ?: ""
         val wrongType = fields.isNotEmpty() && good.isEmpty()
         val typeNote = if (wrongType) "тип поля %02X не тот, что ожидали".format(fields.last().type) else null
-        val note = listOfNotNull(s.note, typeNote).joinToString("; ").ifEmpty { null }
+        val note = listOfNotNull(s.note, oil.text.takeIf { isOil }, typeNote).joinToString("; ").ifEmpty { null }
         val block = if (s.system == ENGINE) "01" else "02"
         return HealthItem(s.key, s.system, s.title, value, unit, s.decimals, fields.lastOrNull()?.raw, "$block · %03d.%d".format(s.group, s.field), s.status, note = note)
     }
@@ -267,7 +276,7 @@ object HealthCheck {
 
     private fun reportJson(r: HealthReport) = JSONObject()
         .put("at", r.at).put("rpm", r.rpm ?: JSONObject.NULL).put("coolant", r.coolant ?: JSONObject.NULL)
-        .put("edtc", r.engineDtcs ?: JSONObject.NULL).put("gdtc", r.gearboxDtcs ?: JSONObject.NULL)
+        .put("edtc", r.engineDtcs ?: JSONObject.NULL).put("gdtc", r.gearboxDtcs ?: JSONObject.NULL).put("intake", r.intake ?: JSONObject.NULL)
         .put("notes", JSONArray(r.notes))
         .put(
             "items",
@@ -302,6 +311,7 @@ object HealthCheck {
                 )
             },
             notes = notes?.let { n -> (0 until n.length()).map { n.getString(it) } }.orEmpty(),
+            intake = o.dbl("intake"),
         )
     }
 }

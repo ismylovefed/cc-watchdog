@@ -63,7 +63,8 @@ class Tp20GroupReader(
         return openSession(address) { s ->
             s.keepAlive()
             val kwp = s.request(IDENTIFY)
-            if (kwp != null && kwp.firstOrNull() == 0x5A) Ident(kwp) else Ident(kwp, s.request(READ_F187), s.request(READ_F197))
+            // 22 F187/F197 — только если блок отказал в 1A 9B или промолчал; ответ без начала (потерян кадр) — тоже опознание.
+            if (kwp != null && kwp.isNotEmpty() && kwp[0] != 0x7F) Ident(kwp) else Ident(kwp, s.request(READ_F187), s.request(READ_F197))
         }
     }
 

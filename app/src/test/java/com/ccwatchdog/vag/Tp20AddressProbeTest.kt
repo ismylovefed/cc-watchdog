@@ -108,19 +108,40 @@ class Tp20AddressProbeTest {
         assertTrue((bcm.kwp + silent.kwp).all { it in allowed })
     }
 
-    /** Запоздавший ответ предыдущего блока (CAN ID 0x203) не принимается за ответ адреса 04. */
-    @Test fun lateAnswerFromPreviousAddressIsIgnored() = runTest {
+    /**
+     * Медленный блок (как ABS 18.11.2026): на своё открытие не успел, его ответ (CAN ID 0x203) пришёл при опросе 04 —
+     * записывается как 03 («ответил поздно»), а не как 04.
+     */
+    @Test fun lateAnswerIsCreditedToItsOwnAddress() = runTest {
         val abs = ecu(0x03, J500_IDENT)
         val bus = object : AdapterProtocol {
             val inner = FakeBus(mapOf(0x03 to abs))
+            val sweepOpens = mutableListOf<String>()
             override suspend fun initialize(onStep: (InitStep) -> Unit) = inner.initialize(onStep)
             override suspend fun sendNoWait(command: String, timeoutMs: Long) = inner.sendNoWait(command, timeoutMs)
-            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse =
-                if (command.startsWith("04C0")) AdapterResponse.Lines(listOf("203 00 D0 00 03 40 07 01"), "203 00 D0 00 03 40 07 01")
-                else inner.send(command, timeoutMs, retries)
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse {
+                if (FakeBus.isSetup(command)) sweepOpens += command
+                // Первое открытие 03 (поиск) — блок молчит; ответ приходит вместе с опросом 04. Опознание потом — как обычно.
+                if (command.startsWith("03C0") && sweepOpens.count { it.startsWith("03C0") } == 1) return AdapterResponse.NoData
+                if (command.startsWith("04C0")) return AdapterResponse.Lines(listOf("203 00 D0 00 03 40 07 01"), "203 00 D0 00 03 40 07 01")
+                return inner.send(command, timeoutMs, retries)
+            }
         }
         val found = Tp20AddressProbe(bus, ExchangeLog(clock = { 0L })).sweep(0x01..0x06).getOrThrow()
         assertEquals(listOf(0x03), found.map { it.address })
+        assertTrue(found.single().note!!.contains("поздно"))
+        assertEquals("5N1909144P", found.single().partNumber)
+    }
+
+    /** Подушки 18.11.2026: ответ на 1A 9B пришёл без «5A 9B» — это текст опознания, 22 F187/F197 не нужны. */
+    @Test fun headlessIdentificationIsText() = runTest {
+        val airbag = ecu(0x05, hex("4A 32 33 34 5F 5F 35 30 4C 20 56 57 31 30 20 48 49 20 20 20"))
+        val bus = FakeBus(mapOf(0x05 to airbag))
+        val f = Tp20AddressProbe(bus, ExchangeLog(clock = { 0L })).sweep(0x04..0x06).getOrThrow().single()
+        assertEquals("J234__50L VW10 HI", f.identification)
+        assertEquals("J234", f.component!!.code)
+        assertTrue(f.component!!.critical)
+        assertEquals(listOf(listOf(0x1A, 0x9B)), airbag.kwp)
     }
 
     @Test fun silentBusFindsNothing() = runTest {

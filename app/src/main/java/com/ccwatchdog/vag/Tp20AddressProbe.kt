@@ -115,21 +115,23 @@ class Tp20AddressProbe(private val proto: AdapterProtocol, private val log: Exch
                     digit = false
                     r = cmd(frame) ?: return Result.failure(Tp20GroupReader.Disconnected())
                 }
-                val f = setupAnswer(r, a) ?: continue
-                log.info("поиск TP2.0: адрес %02X ответил %02X".format(a, f[1]))
-                found += FoundModule(a, f[1])
-                // Канал дан — сразу закрываем, блок не должен ждать тестер.
-                Tp20Client.parseSetup(f)?.let { (tx, _) ->
-                    cmd("ATSH%03X".format(tx)) ?: return Result.failure(Tp20GroupReader.Disconnected())
-                    cmd("A8") ?: return Result.failure(Tp20GroupReader.Disconnected())
-                    cmd("ATSH200") ?: return Result.failure(Tp20GroupReader.Disconnected())
+                for ((who, f) in setupAnswers(r, range, a)) {
+                    if (found.any { it.address == who }) continue
+                    log.info("поиск TP2.0: адрес %02X ответил %02X".format(who, f[1]) + if (who != a) " (поздно, при опросе %02X)".format(a) else "")
+                    found += FoundModule(who, f[1], note = if (who != a) "ответил поздно" else null)
+                    // Канал дан — сразу закрываем, блок не должен ждать тестер.
+                    Tp20Client.parseSetup(f)?.let { (tx, _) ->
+                        cmd("ATSH%03X".format(tx)) ?: return Result.failure(Tp20GroupReader.Disconnected())
+                        cmd("A8") ?: return Result.failure(Tp20GroupReader.Disconnected())
+                        cmd("ATSH200") ?: return Result.failure(Tp20GroupReader.Disconnected())
+                    }
                 }
             }
         } finally {
             withContext(NonCancellable) { restore(saved) }
         }
         // Опознание найденных — обычным сеансом (полная настройка канала, подтверждения, закрытие, возврат адаптера).
-        val out = found.mapIndexed { i, f ->
+        val out = found.sortedBy { it.address }.mapIndexed { i, f ->
             onProgress("опознание %02X (%d из %d)".format(f.address, i + 1, found.size))
             val res = Tp20GroupReader(proto, log).identifyAt(f.address)
             when {
@@ -142,17 +144,21 @@ class Tp20AddressProbe(private val proto: AdapterProtocol, private val log: Exch
     }
 
     /**
-     * Ответ блока на открытие канала: только кадр с CAN ID 0x200 + [a]. Поиск 17.11.2026 без этой проверки принял
-     * запоздавший ответ предыдущего блока за ответ следующего адреса (03→04, 09→0A, 14→15 …).
+     * Ответы на открытие канала: адрес — по CAN ID (0x200 + адрес), не по тому, кого сейчас спрашивали.
+     * Поиск 17.11.2026 без проверки ID принял запоздавший ответ предыдущего блока за ответ следующего адреса
+     * (03→04, 09→0A, 1F→20 …), а 18.11 с проверкой потерял медленный ABS (03): его ответ приходит уже при опросе 04.
+     * Поэтому берём и поздние ответы — от уже опрошенных адресов (≤ [current]).
      */
-    private fun setupAnswer(r: AdapterResponse, a: Int): IntArray? {
-        val want = "%03X".format(0x200 + a)
-        return (r as? AdapterResponse.Lines)?.lines.orEmpty().mapNotNull { line ->
+    private fun setupAnswers(r: AdapterResponse, range: IntRange, current: Int): List<Pair<Int, IntArray>> =
+        (r as? AdapterResponse.Lines)?.lines.orEmpty().mapNotNull { line ->
             val t = line.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-            if (t.size < 3 || !t[0].equals(want, ignoreCase = true)) return@mapNotNull null
-            t.drop(1).map { it.toIntOrNull(16) ?: return@mapNotNull null }.toIntArray()
-        }.firstOrNull { it.size >= 2 && it[1] in 0xD0..0xDF }
-    }
+            if (t.size < 3 || t[0].length != 3) return@mapNotNull null
+            val id = t[0].toIntOrNull(16) ?: return@mapNotNull null
+            val who = id - 0x200
+            if (who !in range || who > current) return@mapNotNull null
+            val f = t.drop(1).map { it.toIntOrNull(16) ?: return@mapNotNull null }.toIntArray()
+            if (f.size >= 2 && f[1] in 0xD0..0xDF) who to f else null
+        }
 
     private fun describe(f: FoundModule, id: Tp20GroupReader.Ident): FoundModule {
         fun hex(m: IntArray?) = m?.joinToString(" ") { "%02X".format(it) }
@@ -165,6 +171,11 @@ class Tp20AddressProbe(private val proto: AdapterProtocol, private val log: Exch
         }
         val kwp = id.kwp9b
         if (kwp != null && kwp.firstOrNull() == 0x5A) return f.copy(identification = Tp20Client.kwpText(kwp), raw = hex(kwp))
+        // Ответ без заголовка 5A 9B (первый кадр потерян; 18.11.2026 подушки на 05: «J234__50L VW10 HI») — это всё же текст опознания.
+        if (kwp != null && kwp.isNotEmpty() && kwp[0] != 0x7F) {
+            val text = kwp.map { if (it in 0x20..0x7E) it.toChar() else ' ' }.joinToString("").replace(Regex("\\s+"), " ").trim().ifEmpty { null }
+            return f.copy(identification = text, raw = hex(kwp), note = listOfNotNull(f.note, "ответ на 1A 9B без начала (кадр потерян)").joinToString("; "))
+        }
         val part = ascii(id.f187)
         val system = ascii(id.f197)
         val raw = listOfNotNull(hex(kwp)?.let { "1A 9B: $it" }, hex(id.f187)?.let { "F187: $it" }, hex(id.f197)?.let { "F197: $it" })
@@ -195,6 +206,7 @@ class Tp20AddressProbe(private val proto: AdapterProtocol, private val log: Exch
     companion object {
         /** Ответ приходит на 0x200 + адрес; 00 и FF не трогаем. */
         val RANGE = 0x01..0xFE
-        private val SETUP = listOf("ATH1", "ATPBC001", "ATSPB", "ATCAF0", "ATCFC0", "ATAT0", "ATST19", "ATSH200")
+        /** ATST32 — 200 мс на ответ (у сеанса 100 мс): медленным блокам вроде ABS не хватало (поиск 18.11.2026). */
+        private val SETUP = listOf("ATH1", "ATPBC001", "ATSPB", "ATCAF0", "ATCFC0", "ATAT0", "ATST32", "ATSH200")
     }
 }

@@ -107,17 +107,36 @@ class DashboardStore(private val prefs: SharedPreferences) {
      * прежняя раскладка остаётся в prefs, чтобы её можно было вернуть следующей сборкой.
      */
     private fun loadOrCreate(): List<DashPage> {
-        if (prefs.getBoolean(KEY_THREE_SCREENS, false)) load()?.let { return it }
+        if (prefs.getBoolean(KEY_THREE_SCREENS, false)) load()?.let { return withMisfires(it) }
         val pages = threeScreens()
         prefs.edit()
             .putString(KEY_PAGES_BEFORE, prefs.getString(KEY_PAGES, null))
             .putString(KEY_PAGES, toJson(pages))
             .putBoolean(KEY_THREE_SCREENS, true)
+            .putBoolean(KEY_MISFIRES, true)
             .apply()
         return pages
     }
 
+    /**
+     * Один раз добавляет «Пропуски зажигания: всего» на экран «Двигатель» (запрос владельца 18.11.2026).
+     * По цилиндрам — в «Других датчиках», чтобы экран не стал медленнее на две группы.
+     */
+    private fun withMisfires(pages: List<DashPage>): List<DashPage> {
+        if (prefs.getBoolean(KEY_MISFIRES, false)) return pages
+        val out = addMisfires(pages)
+        prefs.edit().putString(KEY_PAGES, toJson(out)).putBoolean(KEY_MISFIRES, true).apply()
+        return out
+    }
+
     companion object {
+        private const val KEY_MISFIRES = "misfires_added"
+
+        fun addMisfires(pages: List<DashPage>): List<DashPage> = pages.map { p ->
+            val g = GaugeConf(TpPids.ENGINE, TpPids.pid(14, 3), GaugeStyle.NUMBER)
+            if (p.id == "engine" && p.gauges.none { it.ecu == g.ecu && it.pid == g.pid }) p.copy(gauges = p.gauges + g) else p
+        }
+
         private const val KEY_PAGES = "pages"
         private const val KEY_THREE_SCREENS = "three_screens"
         private const val KEY_PAGES_BEFORE = "pages_before_three_screens"
@@ -135,7 +154,8 @@ class DashboardStore(private val prefs: SharedPreferences) {
             val g = TpPids.GEARBOX
             val engine = listOf(tp(e, 115, 1, GaugeStyle.NUMBER), tp(e, 115, 3, GaugeStyle.NUMBER), tp(e, 115, 4, GaugeStyle.DIAL)) +
                 (1..4).map { tp(e, 20, it, GaugeStyle.NUMBER) } +
-                listOf(tp(e, 114, 4, GaugeStyle.BAR), GaugeConf("7E8", 0x05, GaugeStyle.BAR), GaugeConf(ClusterPids.ECU, ClusterPids.OIL, GaugeStyle.BAR))
+                listOf(tp(e, 114, 4, GaugeStyle.BAR), GaugeConf("7E8", 0x05, GaugeStyle.BAR), GaugeConf(ClusterPids.ECU, ClusterPids.OIL, GaugeStyle.BAR)) +
+                listOf(tp(e, 14, 3, GaugeStyle.NUMBER))
             val gearbox = listOf(tp(g, 22, 2, GaugeStyle.NUMBER), tp(g, 22, 1, GaugeStyle.NUMBER), tp(g, 11, 1, GaugeStyle.BAR)) +
                 (1..4).map { tp(g, 26, it, GaugeStyle.NUMBER) }
             val other = listOf(
