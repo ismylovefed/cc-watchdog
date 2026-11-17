@@ -70,16 +70,21 @@ fun DiagnosticsScreen(onOpenConnection: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf("Ошибки OBD-II", "Блоки VAG").forEachIndexed { i, t ->
+            val tabs = listOf("Ошибки OBD-II", "Блоки VAG", "Здоровье")
+            tabs.forEachIndexed { i, t ->
                 SegmentedButton(
                     selected = tab == i,
                     onClick = { tab = i },
-                    shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    shape = SegmentedButtonDefaults.itemShape(i, tabs.size),
                     modifier = Modifier.heightIn(min = 56.dp),
                 ) { Text(t) }
             }
         }
-        if (tab == 0) ObdDiagnosticsSection(onOpenConnection) else VagSection(session.phase == Phase.READY, onOpenConnection)
+        when (tab) {
+            0 -> ObdDiagnosticsSection(onOpenConnection)
+            1 -> VagSection(session.phase == Phase.READY, onOpenConnection)
+            else -> HealthSection(session.phase == Phase.READY, onOpenConnection)
+        }
     }
 }
 
