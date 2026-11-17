@@ -110,6 +110,28 @@ fun CodingScreen() {
                 enabled = !busy && session.phase == com.ccwatchdog.obd.Phase.READY,
                 modifier = Modifier.heightIn(min = 56.dp),
             ) { Text(if (busy) "Чтение…" else "Прочитать кодирование 08, 17 и 09") }
+            // Отчёт файлом (владелец 18.11.2026: «фото не понятно будет»): все копии побайтно и побитно.
+            val context = androidx.compose.ui.platform.LocalContext.current
+            if (backups.isNotEmpty()) {
+                androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            val (name, text) = codingReport(panels, backups, bcmPart)
+                            runCatching { context.startActivity(com.ccwatchdog.logging.ReportExporter.shareIntent(context, name, text, "text/plain", "Отправить кодирование")) }
+                                .onFailure { android.widget.Toast.makeText(context, "Нет приложения для отправки", android.widget.Toast.LENGTH_LONG).show() }
+                        },
+                        modifier = Modifier.heightIn(min = 56.dp),
+                    ) { Text("Отправить…") }
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            val (name, text) = codingReport(panels, backups, bcmPart)
+                            val msg = runCatching { "Сохранено: " + com.ccwatchdog.logging.ReportExporter.saveToDownloads(context, name, text) }.getOrElse { "Не удалось сохранить: ${it.message}" }
+                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                        },
+                        modifier = Modifier.heightIn(min = 56.dp),
+                    ) { Text("В «Загрузки»") }
+                }
+            }
             errors.forEach { Text(it, color = c.error, style = MaterialTheme.typography.bodyMedium) }
         }
         panels.forEach { (address, label) ->
@@ -141,6 +163,36 @@ fun CodingScreen() {
                 }
             }
         }
+    }
+}
+
+/** Текст отчёта о кодировании: по каждому блоку — текущее побайтно и побитно, затем прошлые копии. */
+internal fun codingReport(panels: List<Pair<Int, String>>, backups: List<com.ccwatchdog.vag.CodingBackup>, bcmPart: String?): Pair<String, String> {
+    val now = System.currentTimeMillis()
+    val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date(now))
+    val fmt = java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale.getDefault())
+    return "ccwatchdog-coding-$stamp.txt" to buildString {
+        appendLine("CC Watchdog ${com.ccwatchdog.BuildConfig.VERSION_NAME} — кодирование блоков (только чтение, 22 0600)")
+        appendLine("Время: ${fmt.format(java.util.Date(now))}")
+        panels.forEach { (address, label) ->
+            val list = backups.filter { it.address == address }
+            appendLine()
+            appendLine(label)
+            if (address == com.ccwatchdog.vag.BcmCodingReader.VCDS_ADDRESS) appendLine("номер детали: ${bcmPart ?: "не читался в этом запуске (ожидается ${com.ccwatchdog.vag.BcmCodingReader.EXPECTED_PART})"}")
+            val last = list.firstOrNull()
+            if (last == null) {
+                appendLine("ещё не читалось")
+                return@forEach
+            }
+            appendLine("текущее (${fmt.format(java.util.Date(last.at))}), ${last.bytes.size} байт:")
+            appendLine(last.hex)
+            last.bytes.forEachIndexed { i, b ->
+                appendLine("байт %2d: %02X = %s".format(i, b, (7 downTo 0).joinToString(" ") { bit -> if (b and (1 shl bit) != 0) "1" else "0" }))
+            }
+            list.drop(1).forEach { b -> appendLine("копия ${fmt.format(java.util.Date(b.at))}: ${b.hex}" + if (b.bytes != last.bytes) " — отличается" else "") }
+        }
+        appendLine()
+        appendLine("Биты: слева бит 7, справа бит 0.")
     }
 }
 
