@@ -178,6 +178,14 @@ class Tp20GroupReader(
             trace += "короткое переоткрытие не удалось — полная настройка адаптера"
             err = open(address)
         }
+        // Канал дан (D0), но на параметры A0 блок промолчал (центральная электроника 18.11.2026 00:36:54 — со второго
+        // раза ответила сразу): закрыть недооткрытый канал и открыть ещё раз.
+        if (err != null && err.startsWith(NO_PARAMS)) {
+            trace += "блок не ответил на параметры канала — закрываем и открываем заново"
+            cmd("A8")
+            delay(300)
+            err = open(address)
+        }
         var attempt = 0
         // Двигатель отвечает D7 ~5–7 с после остановки OBD-опроса (журнал 24.10.2026 18:02:58–18:03:05).
         while (err != null && err.startsWith(TEMPORARY) && attempt < 6) {
@@ -236,7 +244,7 @@ class Tp20GroupReader(
         val params = tx("A0$PARAMS", 1)
         trace += "параметры канала: " + Tp20Client.rawText(params)
         val a1 = Tp20Client.frames(params).firstOrNull { it.firstOrNull() == 0xA1 }
-            ?: return "параметры канала не подтверждены (${Tp20Client.rawText(params)})"
+            ?: return "$NO_PARAMS (${Tp20Client.rawText(params)})"
         a1.getOrNull(2)?.let { t1 ->
             val unitUs = intArrayOf(100, 1_000, 10_000, 100_000)[t1 shr 6]
             ecuT1Ms = (t1 and 0x3F) * unitUs / 1000
@@ -638,6 +646,7 @@ class Tp20GroupReader(
         /** Параметры канала тестера: блок 15 кадров, T1 100 мс, T3 5 мс (для A0 и ответа A1). */
         private const val PARAMS = "0F8AFF32FF"
         private const val TEMPORARY = "блок временно не принимает канал"
+        private const val NO_PARAMS = "параметры канала не подтверждены"
 
         /** Двигатель и коробка — согласие владельца 24.10.2026. */
         val ALLOWED_MODULES = setOf(0x01, 0x02)
