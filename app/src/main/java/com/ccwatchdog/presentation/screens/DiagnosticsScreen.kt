@@ -37,6 +37,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
@@ -69,21 +70,28 @@ fun DiagnosticsScreen(onOpenConnection: () -> Unit) {
     val session by app.session.state.collectAsStateWithLifecycle()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            val tabs = listOf("Ошибки OBD-II", "Блоки VAG", "Здоровье")
-            tabs.forEachIndexed { i, t ->
-                SegmentedButton(
-                    selected = tab == i,
-                    onClick = { tab = i },
-                    shape = SegmentedButtonDefaults.itemShape(i, tabs.size),
-                    modifier = Modifier.heightIn(min = 56.dp),
-                ) { Text(t) }
+        val tabs = listOf("Ошибки OBD-II", "Блоки VAG", "Здоровье", "Пробег")
+        // На телефоне четыре вкладки в ряд не помещаются — два ряда по две.
+        val perRow = if (LocalConfiguration.current.screenWidthDp < 600) 2 else tabs.size
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            tabs.withIndex().chunked(perRow).forEach { row ->
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    row.forEachIndexed { pos, (i, t) ->
+                        SegmentedButton(
+                            selected = tab == i,
+                            onClick = { tab = i },
+                            shape = SegmentedButtonDefaults.itemShape(pos, row.size),
+                            modifier = Modifier.heightIn(min = 56.dp),
+                        ) { Text(t) }
+                    }
+                }
             }
         }
         when (tab) {
             0 -> ObdDiagnosticsSection(onOpenConnection)
             1 -> VagSection(session.phase == Phase.READY, onOpenConnection)
-            else -> HealthSection(session.phase == Phase.READY, onOpenConnection)
+            2 -> HealthSection(session.phase == Phase.READY, onOpenConnection)
+            else -> MileageSection(session.phase == Phase.READY, onOpenConnection)
         }
     }
 }
