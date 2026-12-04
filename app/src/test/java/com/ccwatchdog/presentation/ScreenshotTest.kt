@@ -318,6 +318,26 @@ class ScreenshotTest {
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun phoneDiagnostics() = shoot("phone_diagnostics", WindowWidthSizeClass.Compact, Destination.Diagnostics)
+
+    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
+    fun teyesDiagnostics() = shoot("teyes_diagnostics", WindowWidthSizeClass.Expanded, Destination.Diagnostics)
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
+    fun phoneMileage() {
+        val marks = com.ccwatchdog.vag.MileageCheckTest.sampleMarks()
+        val r = com.ccwatchdog.vag.MileageReport(1_792_840_000_000, 187_410, "3C8920880M", null, marks, emptyList())
+        rule.setContent {
+            WatchdogTheme {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
+                    com.ccwatchdog.presentation.screens.MileageResult(r, 187_405)
+                }
+            }
+        }
+        save("phone_mileage")
+    }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun phoneHome() = shoot("phone_home", WindowWidthSizeClass.Compact, Destination.Home)
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
