@@ -104,10 +104,10 @@ internal fun MileageResult(r: MileageReport, manual: Int?, actions: @Composable 
         if (ref != null) {
             MileageLine("Щиток", ref.source, ref.km, null)
         } else {
-            Text("Щиток не ответил. Впишите пробег выше — появится сравнение.", style = MaterialTheme.typography.bodyMedium, color = c.unverified)
+            Text("Сравнивать не с чем. Впишите пробег со щитка в поле выше.", style = MaterialTheme.typography.bodyMedium, color = c.unverified)
         }
         // Щиток ответил, но сравниваем с другим источником: показываем рядом — так DID и сверяется.
-        r.clusterKm?.takeIf { it != ref?.km }?.let { MileageLine("Ответ щитка", "DID 2203, не сверен", it, ref) }
+        r.clusterKm?.takeIf { it != ref?.km }?.let { MileageLine("Ответ щитка", r.clusterSource, it, ref.takeIf { r.clusterKnown }) }
         r.max?.let { m -> MileageLine("Самая большая запись", "%02X · ${m.source}".format(m.address), m.km, ref) }
         for ((address, title) in MileageCheck.BLOCKS) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
