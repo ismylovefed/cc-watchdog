@@ -26,11 +26,21 @@ data class MileageReport(
     val marks: List<MileageMark>,
     val notes: List<String>,
 ) {
-    /** Вписанное с щитка → шина CAN → DID щитка. null — сравнивать не с чем. */
+    /** DID 2203 читали только на щитке этой машины; у другого там может лежать что угодно — с ним не сравниваем. */
+    val clusterKnown: Boolean get() = clusterPart == MileageCheck.CLUSTER_PART
+
+    val clusterSource: String
+        get() = "DID 2203, " + when {
+            clusterKnown -> "не сверен"
+            clusterPart != null -> "другой щиток ($clusterPart) — может быть не пробег"
+            else -> "щиток не опознан — может быть не пробег"
+        }
+
+    /** Вписанное с щитка → шина CAN → DID знакомого щитка. null — сравнивать не с чем. */
     fun reference(manual: Int?): MileageRef? = when {
         manual != null -> MileageRef(manual, "вписан вручную")
         canKm != null -> MileageRef(canKm, "шина CAN")
-        clusterKm != null -> MileageRef(clusterKm, "ответ щитка, не сверен")
+        clusterKm != null && clusterKnown -> MileageRef(clusterKm, "ответ щитка, не сверен")
         else -> null
     }
 
@@ -64,6 +74,7 @@ object MileageCheck {
 
     /** 07.11.2026 щиток 3C8920880M: 2203 = «49 86» → 188 220 км. С одометром не сверено. */
     const val CLUSTER_DID = 0x2203
+    const val CLUSTER_PART = "3C8920880M"
 
     const val HINT = "Запись на тысячи километров больше щитка — повод разбираться. Небольшая разница ничего не доказывает: " +
         "что значат отдельные поля, не сверено. Совпадение — тоже не гарантия: текущий пробег блоки, скорее всего, получают от щитка, " +
@@ -100,7 +111,7 @@ object MileageCheck {
         appendLine("ЩИТОК")
         manual?.let { appendLine("- вписан вручную: ${format(it)} км") }
         r.canKm?.let { appendLine("- шина CAN: ${format(it)} км") }
-        appendLine("- ответ щитка (DID 2203, не сверен): ${r.clusterKm?.let { "${format(it)} км" } ?: "нет"}" + (r.clusterPart?.let { " · деталь $it" } ?: ""))
+        appendLine("- ответ щитка: " + (r.clusterKm?.let { "${format(it)} км (${r.clusterSource})" } ?: "нет"))
         appendLine(ref?.let { "Сравниваем с: ${format(it.km)} км (${it.source})" } ?: "Сравнивать не с чем: впишите пробег со щитка")
         r.max?.let { m -> appendLine("Самая большая запись: ${format(m.km)} км (%02X · ${m.source})".format(m.address) + (ref?.let { ", ${delta(m.km, it)}" } ?: "")) }
         for ((address, title) in BLOCKS) {

@@ -31,7 +31,8 @@ class MileageCheckTest {
         fun sampleMarks() = MileageCheck.marks(MileageCheck.ENGINE, reads(engine)) + MileageCheck.marks(MileageCheck.GEARBOX, reads(gearbox))
     }
 
-    private fun report(can: Int? = null, cluster: Int? = null, marks: List<MileageMark> = sampleMarks()) = MileageReport(1L, cluster, null, can, marks, emptyList())
+    private fun report(can: Int? = null, cluster: Int? = null, part: String? = MileageCheck.CLUSTER_PART, marks: List<MileageMark> = sampleMarks()) =
+        MileageReport(1L, cluster, part, can, marks, emptyList())
 
     @Test fun findsMileageFieldsAndSkipsEmpty() {
         val r = report()
@@ -73,7 +74,7 @@ class MileageCheckTest {
     }
 
     /** Щиток по UDS и два блока по TP2.0 за одним адаптером. */
-    private class FakeCar(val engine: FakeTp20Ecu, val gearbox: FakeTp20Ecu) : AdapterProtocol by engine {
+    private class FakeCar(val engine: FakeTp20Ecu, val gearbox: FakeTp20Ecu, val odometer: String = "49 86", val part: String = "3C8920880M ") : AdapterProtocol by engine {
         val uds = mutableListOf<String>()
         private var current = engine
 
@@ -81,8 +82,12 @@ class MileageCheckTest {
             if (command.startsWith("22") && command.length == 6) {
                 uds += command
                 return when (command) {
-                    "222203" -> AdapterResponse.Lines(listOf("77E 05 62 22 03 49 86"), "")
-                    "22F187" -> AdapterResponse.Lines(listOf("77E 10 0E 62 F1 87 33 43 38", "77E 21 39 32 30 38 38 30 4D", "77E 22 20"), "")
+                    "222203" -> AdapterResponse.Lines(listOf("77E 05 62 22 03 $odometer"), "")
+                    "22F187" -> part.map { "%02X".format(it.code) }.let { p ->
+                        AdapterResponse.Lines(
+                            listOf("77E 10 0E 62 F1 87 " + p.take(3).joinToString(" "), "77E 21 " + p.subList(3, 10).joinToString(" "), "77E 22 " + p[10]), "",
+                        )
+                    }
                     else -> AdapterResponse.NoData
                 }
             }
@@ -110,6 +115,19 @@ class MileageCheckTest {
         assertEquals(MileageCheck.GROUPS.getValue(0x01), car.engine.kwp.map { it[1] })
         assertEquals(MileageCheck.GROUPS.getValue(0x02), car.gearbox.kwp.map { it[1] })
         assertTrue((car.engine.kwp + car.gearbox.kwp).all { it[0] == 0x21 })
+    }
+
+    /** Другой щиток (Passat B7): под 2203 может лежать не пробег — без вписанного пробега ничего не сравниваем. */
+    @Test fun unknownClusterIsNeverReference() = runTest {
+        val car = FakeCar(ecu(0x01, engine), ecu(0x02, gearbox), odometer = "00 14", part = "3AA920870A ")
+        val r = MileageCheckRunner(car, ExchangeLog(clock = { 0L }), clock = { 5L }).run(null) { }
+        assertEquals(200, r.clusterKm)
+        assertNull(r.reference(null))
+        assertEquals(187_500, r.reference(187_500)!!.km)
+        val t = MileageCheck.text(r, null, "0", { "" })
+        assertTrue(t, "другой щиток (3AA920870A)" in t && "впишите пробег" in t)
+        assertFalse(t, "+187" in t)
+        assertNull(report(cluster = 200, part = null).reference(null))
     }
 
     /** Другой мотор (1.4): пробег в другой группе — находится перебором. */
