@@ -29,6 +29,7 @@ data class RecordingSession(
     @ColumnInfo(name = "poll_profile") val pollProfile: String? = null,
     /** true — запись завершилась без «Стоп» (сбой, закрытие приложения). */
     val interrupted: Boolean = false,
+    @ColumnInfo(name = "car_id") val carId: String? = null,
 )
 
 /**
@@ -135,6 +136,7 @@ data class DtcSnapshot(
     /** Источник: «read» — обычное чтение, «after_clear» — перечитывание после очистки. */
     val reason: String,
     @ColumnInfo(name = "report_json") val reportJson: String,
+    @ColumnInfo(name = "car_id") val carId: String? = null,
 )
 
 @Entity(
@@ -165,6 +167,7 @@ data class OperationLog(
     val after: String?,
     val result: String,
     val error: String?,
+    @ColumnInfo(name = "car_id") val carId: String? = null,
 )
 
 data class CodeHistory(
@@ -216,9 +219,9 @@ interface DiagnosticDao {
  * Блок VAG по итогам сканирования (ТЗ §7): адрес, протокол, идентификаторы, доступность.
  * [status] — SupportStatus: SUPPORTED (ответил), UNVERIFIED (не ответил — не значит «нет блока»), ERROR.
  */
-@Entity(tableName = "vag_module")
+@Entity(tableName = "vag_module", primaryKeys = ["car_id", "address"])
 data class VagModuleEntity(
-    @PrimaryKey val address: Int,
+    val address: Int,
     val name: String,
     val protocol: String?,
     val status: String,
@@ -231,16 +234,18 @@ data class VagModuleEntity(
     val notes: String?,
     @ColumnInfo(name = "checked_at") val checkedAt: Long,
     @ColumnInfo(name = "last_ok_at") val lastOkAt: Long?,
+    @ColumnInfo(name = "car_id") val carId: String = "",
 )
 
 /** Реестр фактически проверенных возможностей (ТЗ §0.6, §7). */
-@Entity(tableName = "capability")
+@Entity(tableName = "capability", primaryKeys = ["car_id", "id"])
 data class CapabilityEntity(
-    @PrimaryKey val id: String,
+    val id: String,
     val target: String,
     val status: String,
     val evidence: String,
     @ColumnInfo(name = "checked_at") val checkedAt: Long,
+    @ColumnInfo(name = "car_id") val carId: String = "",
 )
 
 @Dao
@@ -248,17 +253,17 @@ interface VagDao {
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun upsertModule(m: VagModuleEntity)
 
-    @Query("SELECT * FROM vag_module WHERE address = :address")
-    suspend fun module(address: Int): VagModuleEntity?
+    @Query("SELECT * FROM vag_module WHERE car_id = :carId AND address = :address")
+    suspend fun module(carId: String, address: Int): VagModuleEntity?
 
-    @Query("SELECT * FROM vag_module ORDER BY address")
-    fun observeModules(): Flow<List<VagModuleEntity>>
+    @Query("SELECT * FROM vag_module WHERE car_id = :carId ORDER BY address")
+    fun observeModules(carId: String): Flow<List<VagModuleEntity>>
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun upsertCapability(c: CapabilityEntity)
 
-    @Query("SELECT * FROM capability ORDER BY id")
-    fun observeCapabilities(): Flow<List<CapabilityEntity>>
+    @Query("SELECT * FROM capability WHERE car_id = :carId ORDER BY id")
+    fun observeCapabilities(carId: String): Flow<List<CapabilityEntity>>
 }
 
 /**
@@ -280,6 +285,7 @@ data class UserEvent(
     /** Коды OBD-II, прочитанные сразу после окна (null — не читались/нет связи). */
     val dtcs: String?,
     val completeness: String,
+    @ColumnInfo(name = "car_id") val carId: String? = null,
 )
 
 @Dao
@@ -311,7 +317,7 @@ interface EventDao {
         RecordingSession::class, TelemetrySample::class, DtcSnapshot::class, DtcEntry::class, DtcNote::class, OperationLog::class,
         VagModuleEntity::class, CapabilityEntity::class, UserEvent::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
@@ -324,8 +330,37 @@ abstract class WatchdogDatabase : RoomDatabase() {
     companion object {
         const val NAME = "watchdog.db"
 
-        /** Ручные миграции (ТЗ §14). 1→2, 2→3, 3→4 — автоматические: только новые таблицы. */
-        val MIGRATIONS = emptyArray<androidx.room.migration.Migration>()
+        private val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE recording_session ADD COLUMN car_id TEXT")
+                db.execSQL("ALTER TABLE dtc_snapshot ADD COLUMN car_id TEXT")
+                db.execSQL("ALTER TABLE operation_log ADD COLUMN car_id TEXT")
+                db.execSQL("ALTER TABLE user_event ADD COLUMN car_id TEXT")
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `vag_module_new` (`address` INTEGER NOT NULL, `name` TEXT NOT NULL, `protocol` TEXT, `status` TEXT NOT NULL, `part_number` TEXT, `sw_version` TEXT, `system_name` TEXT, `identification` TEXT, `dtcs` TEXT, `notes` TEXT, `checked_at` INTEGER NOT NULL, `last_ok_at` INTEGER, `car_id` TEXT NOT NULL, PRIMARY KEY(`car_id`, `address`))",
+                )
+                db.execSQL(
+                    "INSERT INTO `vag_module_new` (`address`, `name`, `protocol`, `status`, `part_number`, `sw_version`, `system_name`, `identification`, `dtcs`, `notes`, `checked_at`, `last_ok_at`, `car_id`) " +
+                        "SELECT `address`, `name`, `protocol`, `status`, `part_number`, `sw_version`, `system_name`, `identification`, `dtcs`, `notes`, `checked_at`, `last_ok_at`, '' FROM `vag_module`",
+                )
+                db.execSQL("DROP TABLE `vag_module`")
+                db.execSQL("ALTER TABLE `vag_module_new` RENAME TO `vag_module`")
+
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `capability_new` (`id` TEXT NOT NULL, `target` TEXT NOT NULL, `status` TEXT NOT NULL, `evidence` TEXT NOT NULL, `checked_at` INTEGER NOT NULL, `car_id` TEXT NOT NULL, PRIMARY KEY(`car_id`, `id`))",
+                )
+                db.execSQL(
+                    "INSERT INTO `capability_new` (`id`, `target`, `status`, `evidence`, `checked_at`, `car_id`) " +
+                        "SELECT `id`, `target`, `status`, `evidence`, `checked_at`, '' FROM `capability`",
+                )
+                db.execSQL("DROP TABLE `capability`")
+                db.execSQL("ALTER TABLE `capability_new` RENAME TO `capability`")
+            }
+        }
+
+        /** Ручные миграции (ТЗ §14). 1→2, 2→3, 3→4 — автоматические; 4→5 — разделение данных по автомобилям. */
+        val MIGRATIONS = arrayOf(MIGRATION_4_5)
 
         fun create(context: Context): WatchdogDatabase =
             Room.databaseBuilder(context, WatchdogDatabase::class.java, NAME)

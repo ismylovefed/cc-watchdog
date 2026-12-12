@@ -37,6 +37,7 @@ class Recorder(
     private val session: AdapterSession,
     private val clock: () -> Long = System::currentTimeMillis,
     private val flushMs: Long = 1_000,
+    private val carId: () -> String? = { null },
 ) {
     private val _state = MutableStateFlow(RecorderState())
     val state: StateFlow<RecorderState> = _state
@@ -67,6 +68,7 @@ class Recorder(
                         protocol = st.protocol,
                         ecu = engine.state.value.discovery.primaryEcu,
                         pollProfile = engine.profile.value.name,
+                        carId = carId(),
                     ),
                 )
                 val ch = Channel<TelemetrySample>(Channel.UNLIMITED)

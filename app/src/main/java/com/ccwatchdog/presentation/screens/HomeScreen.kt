@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -99,22 +100,26 @@ import androidx.compose.ui.platform.LocalContext
 fun HomeScreen(onOpenConnection: () -> Unit, conn: ConnectionViewModel = viewModel()) {
     val app = LocalContext.current.applicationContext as WatchdogApp
     val vehicle by app.vehicle.info.collectAsStateWithLifecycle()
+    val profiles by app.vehicle.profiles.collectAsStateWithLifecycle()
     val session by conn.session.collectAsStateWithLifecycle()
     val demo by app.demo.on.collectAsStateWithLifecycle()
     var picking by rememberSaveable { mutableStateOf(false) }
+    var pickingProfile by rememberSaveable { mutableStateOf(false) }
     if (picking) ModelPicker(vehicle, onPick = { app.vehicle.chooseModel(it); picking = false }, onDismiss = { picking = false })
+    if (pickingProfile) CarProfilePicker(profiles, vehicle.carId, onPick = { app.vehicle.selectCar(it); pickingProfile = false }, onDismiss = { pickingProfile = false })
     BoxWithConstraints {
         val wide = maxWidth >= 720.dp
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (wide) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    VehicleHero(vehicle, session, demo, { picking = true }, Modifier.weight(1.5f))
+                    VehicleHero(vehicle, session, demo, profiles.size, { picking = true }, { pickingProfile = true }, Modifier.weight(1.5f))
                     ConnectCard(conn, session, demo, app.demo::toggle, onOpenConnection, Modifier.weight(1f))
                 }
             } else {
-                VehicleHero(vehicle, session, demo, { picking = true }, Modifier.fillMaxWidth())
+                VehicleHero(vehicle, session, demo, profiles.size, { picking = true }, { pickingProfile = true }, Modifier.fillMaxWidth())
                 ConnectCard(conn, session, demo, app.demo::toggle, onOpenConnection, Modifier.fillMaxWidth())
             }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
@@ -122,10 +127,19 @@ fun HomeScreen(onOpenConnection: () -> Unit, conn: ConnectionViewModel = viewMod
 /** Автомобиль — данные только из блоков (VIN, коробка); силуэт — по VIN или выбору владельца. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VehicleHero(v: VehicleInfo, s: SessionState, demo: Boolean, onPickModel: () -> Unit, modifier: Modifier) {
+private fun VehicleHero(
+    v: VehicleInfo,
+    s: SessionState,
+    demo: Boolean,
+    profileCount: Int,
+    onPickModel: () -> Unit,
+    onPickProfile: () -> Unit,
+    modifier: Modifier,
+) {
     val c = LocalStatusColors.current
     val d = v.decoded
     val model = v.model
+    val offline = s.phase == Phase.IDLE || s.phase == Phase.FAILED
     Panel(modifier) {
         CarSilhouette(
             model,
@@ -144,6 +158,9 @@ private fun VehicleHero(v: VehicleInfo, s: SessionState, demo: Boolean, onPickMo
                 maxLines = 2,
                 modifier = Modifier.weight(1f),
             )
+            if (offline && profileCount > 1) {
+                TextButton(onClick = onPickProfile, modifier = Modifier.heightIn(min = 48.dp)) { Text("Авто ($profileCount)") }
+            }
             TextButton(onClick = onPickModel, modifier = Modifier.heightIn(min = 48.dp)) { Text("Модель") }
         }
         Text(
@@ -157,7 +174,7 @@ private fun VehicleHero(v: VehicleInfo, s: SessionState, demo: Boolean, onPickMo
         )
         if (d == null) {
             Text(
-                "Определится по ответам блоков: VIN читается из блока двигателя (Диагностика → Группы измерений → 01).",
+                "Определится при подключении: VIN и калибровки читаются по OBD 09, тип коробки — при опросе DSG.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -262,11 +279,11 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, demo: Boolea
     val src = remember { MutableInteractionSource() }
 
     Panel(modifier) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 Modifier
-                    .padding(top = 8.dp)
-                    .size(148.dp)
+                    .padding(top = 4.dp)
+                    .size(116.dp)
                     .pressScale(src, 0.94f)
                     .clip(CircleShape)
                     .plate(CircleShape, MaterialTheme.colorScheme.surfaceContainerHighest, edge = 2.dp)
@@ -301,7 +318,7 @@ private fun ConnectCard(conn: ConnectionViewModel, s: SessionState, demo: Boolea
                     },
                     label = "icon",
                 ) { icon ->
-                    Icon(icon, contentDescription = null, tint = ringColor, modifier = Modifier.size(56.dp))
+                    Icon(icon, contentDescription = null, tint = ringColor, modifier = Modifier.size(44.dp))
                 }
             }
             Text(
@@ -353,6 +370,48 @@ internal fun InfoLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.4f))
         Text(value, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(0.6f))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CarProfilePicker(
+    profiles: List<VehicleInfo>,
+    activeId: String,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = LocalStatusColors.current
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(
+            Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Сохранённые автомобили", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "История здоровья, блоки VAG, копии кодирования и калибровка масла DSG хранятся раздельно по машинам. При подключении профиль выберется сам по VIN.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            profiles.forEach { p ->
+                val sel = p.carId == activeId
+                Row(
+                    Modifier.fillMaxWidth().clip(PanelShape)
+                        .background(if (sel) c.live.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .then(if (sel) Modifier.border(2.dp, c.live, PanelShape) else Modifier)
+                        .clickable { onPick(p.carId) }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(p.displayTitle, style = MaterialTheme.typography.titleMedium)
+                        p.gearbox?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                    if (sel) Text("Активен", style = MaterialTheme.typography.labelLarge, color = c.ok)
+                }
+            }
+        }
     }
 }
 

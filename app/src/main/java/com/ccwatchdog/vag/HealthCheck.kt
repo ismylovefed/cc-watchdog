@@ -42,6 +42,8 @@ data class HealthReport(
     val notes: List<String>,
     /** Впуск (004.4, сверено с OBD 0F) — для точки калибровки масла DSG на холодной. */
     val intake: Double? = null,
+    val carId: String? = null,
+    val carTitle: String? = null,
 ) {
     /** Мотор заведён и прогрет — только такие проверки честно сравнивать между собой. */
     val comparable: Boolean get() = (rpm ?: 0.0) >= HealthCheck.MIN_RPM && (coolant ?: 0.0) >= HealthCheck.MIN_COOLANT
@@ -181,9 +183,12 @@ object HealthCheck {
         }.toMap()
     }
 
-    /** Прошлая проверка для сравнения: самая свежая из более ранних, и только в тех же условиях (прогретый мотор). */
+    /** Прошлая проверка для сравнения: самая свежая из более ранних, и только в тех же условиях (прогретый мотор) и на той же машине. */
     fun previousFor(current: HealthReport, history: List<HealthReport>): HealthReport? =
-        if (!current.comparable) null else history.filter { it.at < current.at && it.comparable }.maxByOrNull { it.at }
+        if (!current.comparable) null
+        else history.filter {
+            it.at < current.at && it.comparable && (current.carId == null || it.carId == null || it.carId == current.carId)
+        }.maxByOrNull { it.at }
 
     /** Точка калибровки масла DSG, если проверка была на холодной после стоянки ([DsgOilCalibration.coldPoint]). */
     fun oilPoint(r: HealthReport): DsgOilCalibration.Point? = DsgOilCalibration.coldPoint(
@@ -277,6 +282,7 @@ object HealthCheck {
     private fun reportJson(r: HealthReport) = JSONObject()
         .put("at", r.at).put("rpm", r.rpm ?: JSONObject.NULL).put("coolant", r.coolant ?: JSONObject.NULL)
         .put("edtc", r.engineDtcs ?: JSONObject.NULL).put("gdtc", r.gearboxDtcs ?: JSONObject.NULL).put("intake", r.intake ?: JSONObject.NULL)
+        .put("carId", r.carId ?: JSONObject.NULL).put("carTitle", r.carTitle ?: JSONObject.NULL)
         .put("notes", JSONArray(r.notes))
         .put(
             "items",
@@ -312,6 +318,8 @@ object HealthCheck {
             },
             notes = notes?.let { n -> (0 until n.length()).map { n.getString(it) } }.orEmpty(),
             intake = o.dbl("intake"),
+            carId = o.str("carId"),
+            carTitle = o.str("carTitle"),
         )
     }
 }

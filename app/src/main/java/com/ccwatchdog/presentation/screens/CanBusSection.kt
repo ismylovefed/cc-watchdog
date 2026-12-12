@@ -138,7 +138,7 @@ fun CanBusSection() {
         if (st.ids.isNotEmpty()) {
             Panel(Modifier.fillMaxWidth()) {
                 Text("Кадры на шине", style = MaterialTheme.typography.titleLarge)
-                Text("Янтарём подсвечены байты, менявшиеся за последние 2 с.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Светлым подсвечены байты, менявшиеся за последние 2 с.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 st.ids.forEach { IdRow(it) }
             }
         }

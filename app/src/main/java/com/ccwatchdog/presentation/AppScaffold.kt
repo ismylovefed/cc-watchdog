@@ -234,6 +234,7 @@ private fun railLabel(d: Destination) = when (d) {
     Destination.Diagnostics -> "Диагн."
     Destination.Coding -> "Кодир."
     Destination.Connection -> "Связь"
+    Destination.Settings -> "Настр."
     else -> d.title
 }
 
@@ -295,11 +296,11 @@ private fun Content(current: Destination, navigate: (Destination) -> Unit, compa
             val parts = buildList {
                 add("Адаптер" to (s.adapterId?.substringBefore(' ')?.takeIf { it.isNotBlank() } ?: s.device?.name ?: "нет"))
                 add("" to when (s.phase) {
-                    com.ccwatchdog.obd.Phase.READY -> "ready"
-                    com.ccwatchdog.obd.Phase.NO_ECU -> "no ecu"
-                    com.ccwatchdog.obd.Phase.CONNECTING, com.ccwatchdog.obd.Phase.INITIALIZING -> "…"
-                    com.ccwatchdog.obd.Phase.FAILED -> "fail"
-                    com.ccwatchdog.obd.Phase.IDLE -> "idle"
+                    com.ccwatchdog.obd.Phase.READY -> "готово"
+                    com.ccwatchdog.obd.Phase.NO_ECU -> "нет ЭБУ"
+                    com.ccwatchdog.obd.Phase.CONNECTING, com.ccwatchdog.obd.Phase.INITIALIZING -> "связь…"
+                    com.ccwatchdog.obd.Phase.FAILED -> "ошибка"
+                    com.ccwatchdog.obd.Phase.IDLE -> "откл."
                 })
                 s.protocol?.let { add("Протокол" to it.substringAfter(',').trim().ifBlank { it }) }
                 s.voltage?.let { add("U" to it) }

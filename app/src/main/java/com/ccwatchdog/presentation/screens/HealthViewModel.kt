@@ -12,7 +12,10 @@ import com.ccwatchdog.vag.HealthCheckRunner
 import com.ccwatchdog.vag.HealthReport
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -31,30 +34,46 @@ data class HealthUi(
 class HealthViewModel(app: Application) : AndroidViewModel(app) {
     private val wa = app as WatchdogApp
     private val prefs = app.getSharedPreferences("health", Context.MODE_PRIVATE)
-    private val _history = MutableStateFlow(HealthCheck.fromJson(prefs.getString(KEY, null)).sortedByDescending { it.at })
-    /** Прошлые проверки, новые первыми. */
-    val history: StateFlow<List<HealthReport>> = _history
-    private val _ui = MutableStateFlow(HealthUi(shown = _history.value.firstOrNull()))
+    private val allReports = MutableStateFlow(HealthCheck.fromJson(prefs.getString(KEY, null)).sortedByDescending { it.at })
+    /** Прошлые проверки текущего автомобиля, новые первыми. */
+    val history: StateFlow<List<HealthReport>> = combine(allReports, wa.vehicle.activeCarId) { list, _ ->
+        list.filter { wa.vehicle.belongsToActive(it.carId) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, allReports.value.filter { wa.vehicle.belongsToActive(it.carId) })
+
+    private val _ui = MutableStateFlow(HealthUi(shown = history.value.firstOrNull()))
     val ui: StateFlow<HealthUi> = _ui
     private var job: Job? = null
+
+    init {
+        viewModelScope.launch {
+            wa.vehicle.activeCarId.collect {
+                val filtered = allReports.value.filter { wa.vehicle.belongsToActive(it.carId) }
+                val shown = _ui.value.shown?.takeIf { wa.vehicle.belongsToActive(it.carId) } ?: filtered.firstOrNull()
+                _ui.value = _ui.value.copy(shown = shown)
+            }
+        }
+    }
 
     fun run() {
         val u = _ui.value
         if (u.running || wa.session.state.value.phase != Phase.READY) return
+        val carId = wa.vehicle.activeCarId.value
+        val carTitle = wa.vehicle.info.value.displayTitle
         job = viewModelScope.launch {
             _ui.value = u.copy(running = true, progress = "подготовка…", error = null)
             var runner: HealthCheckRunner? = null
             try {
-                val report = wa.liveData.exclusive { proto ->
+                val raw = wa.liveData.exclusive { proto ->
                     HealthCheckRunner(proto, wa.exchangeLog).also { runner = it }.run { p -> _ui.value = _ui.value.copy(progress = p) }
                 }
+                val report = raw?.copy(carId = carId, carTitle = carTitle)
                 if (report == null) {
                     _ui.value = _ui.value.copy(error = "нет связи с адаптером")
                 } else {
-                    // Проверка на холодной после стоянки — заодно точка калибровки масла DSG.
-                    HealthCheck.oilPoint(report)?.let { wa.dsgOil.add(it) }
-                    val list = (listOf(report) + _history.value).take(KEEP)
-                    _history.value = list
+                    // Проверка на холодной после стоянки — заодно точка калибровки масла DSG только для этой машины.
+                    HealthCheck.oilPoint(report)?.let { wa.dsgOil.add(it, carId) }
+                    val list = (listOf(report) + allReports.value).take(KEEP)
+                    allReports.value = list
                     prefs.edit().putString(KEY, HealthCheck.toJson(list)).apply()
                     _ui.value = _ui.value.copy(shown = report)
                 }
@@ -68,21 +87,23 @@ class HealthViewModel(app: Application) : AndroidViewModel(app) {
 
     fun show(r: HealthReport) { if (!_ui.value.running) _ui.value = _ui.value.copy(shown = r) }
 
-    /** С чем сравнивать показанную проверку. */
-    fun previousOf(r: HealthReport): HealthReport? = HealthCheck.previousFor(r, _history.value)
+    /** С чем сравнивать показанную проверку (только внутри той же машины). */
+    fun previousOf(r: HealthReport): HealthReport? = HealthCheck.previousFor(r, history.value)
 
     /** (имя файла, текст) показанной проверки. */
     fun report(): Pair<String, String>? {
         val r = _ui.value.shown ?: return null
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(r.at))
         val fmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault())
+        val carLine = (r.carTitle ?: wa.vehicle.info.value.displayTitle).let { "Автомобиль: $it\n" }
         val text = HealthCheck.text(r, previousOf(r), BuildConfig.VERSION_NAME) { fmt.format(Date(it)) } +
-            _ui.value.trace.takeIf { it.isNotEmpty() && _history.value.firstOrNull() == r }?.let { t -> "\nКанал:\n" + t.joinToString("\n") { "· $it" } + "\n" }.orEmpty()
+            carLine +
+            _ui.value.trace.takeIf { it.isNotEmpty() && history.value.firstOrNull() == r }?.let { t -> "\nКанал:\n" + t.joinToString("\n") { "· $it" } + "\n" }.orEmpty()
         return "ccwatchdog-health-$stamp.txt" to text
     }
 
     private companion object {
         const val KEY = "reports"
-        const val KEEP = 40
+        const val KEEP = 80
     }
 }
