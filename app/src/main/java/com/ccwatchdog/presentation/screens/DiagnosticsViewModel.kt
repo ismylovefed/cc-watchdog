@@ -88,6 +88,7 @@ class DiagnosticsViewModel(app: Application) : AndroidViewModel(app) {
                     after = after?.let(::codesText) ?: "перечитать не удалось",
                     result = resultText,
                     error = error,
+                    carId = wa.vehicle.activeCarId.value,
                 ),
             )
             val summary = "Очистка: $resultText. После перечитывания: " +
@@ -115,7 +116,7 @@ class DiagnosticsViewModel(app: Application) : AndroidViewModel(app) {
         // Исключительный доступ: опрос приборов не вклинивается и не меняет адресацию посреди чтения.
         val r = wa.liveData.exclusive { DtcReader(it).read(primary) } ?: DtcReader(proto).read(primary)
         if (r.disconnected) return null
-        val id = dao.insertSnapshot(DtcSnapshot(timestamp = r.atMillis, mil = r.monitor?.mil, dtcCount = r.monitor?.dtcCount, reason = reason, reportJson = DiagnosticReport.json(r, context())))
+        val id = dao.insertSnapshot(DtcSnapshot(timestamp = r.atMillis, mil = r.monitor?.mil, dtcCount = r.monitor?.dtcCount, reason = reason, reportJson = DiagnosticReport.json(r, context()), carId = wa.vehicle.activeCarId.value))
         dao.insertEntries(
             r.ecus.flatMap { e ->
                 e.lists.mapNotNull { (k, l) -> (l as? DtcList.Codes)?.let { k to it } }
@@ -140,6 +141,9 @@ class DiagnosticsViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun context(): ReportContext {
         val s = wa.session.state.value
-        return ReportContext(BuildConfig.VERSION_NAME, "VW Passat CC 2013, 1.8 TSI CDAB, DSG DQ200", s.device?.name, s.protocol)
+        val v = wa.vehicle.info.value
+        val car = listOfNotNull(v.displayTitle, v.gearbox, v.ecus.takeIf { it.isNotEmpty() }?.joinToString("; "))
+            .joinToString(" · ")
+        return ReportContext(BuildConfig.VERSION_NAME, car, s.device?.name, s.protocol)
     }
 }

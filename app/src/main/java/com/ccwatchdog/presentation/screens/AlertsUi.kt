@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -126,19 +127,43 @@ fun AlertSettingsPanel() {
         }
         AlertKind.entries.forEach { k ->
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(cfg.on(k), { store.setOn(k, it) }, enabled = cfg.enabled, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary))
-                Text(k.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                OutlinedButton(onClick = { store.setThreshold(k, cfg.threshold(k) - k.step) }, enabled = cfg.on(k), modifier = Modifier.size(56.dp)) { Text("−") }
-                Text(
-                    (if (k.above) "> " else "< ") + fmt(k, cfg.threshold(k)),
-                    fontFamily = GaugeFont,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (cfg.on(k)) c.live else MaterialTheme.colorScheme.outline,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.width(120.dp),
-                )
-                OutlinedButton(onClick = { store.setThreshold(k, cfg.threshold(k) + k.step) }, enabled = cfg.on(k), modifier = Modifier.size(56.dp)) { Text("+") }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val narrow = maxWidth < 460.dp
+                if (narrow) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(k.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            Switch(cfg.on(k), { store.setOn(k, it) }, enabled = cfg.enabled, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary))
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                            OutlinedButton(onClick = { store.setThreshold(k, cfg.threshold(k) - k.step) }, enabled = cfg.on(k), modifier = Modifier.size(56.dp)) { Text("−") }
+                            Text(
+                                (if (k.above) "> " else "< ") + fmt(k, cfg.threshold(k)),
+                                fontFamily = GaugeFont,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = if (cfg.on(k)) c.live else MaterialTheme.colorScheme.outline,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.width(120.dp),
+                            )
+                            OutlinedButton(onClick = { store.setThreshold(k, cfg.threshold(k) + k.step) }, enabled = cfg.on(k), modifier = Modifier.size(56.dp)) { Text("+") }
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Switch(cfg.on(k), { store.setOn(k, it) }, enabled = cfg.enabled, colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary))
+                        Text(k.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                        OutlinedButton(onClick = { store.setThreshold(k, cfg.threshold(k) - k.step) }, enabled = cfg.on(k), modifier = Modifier.size(56.dp)) { Text("−") }
+                        Text(
+                            (if (k.above) "> " else "< ") + fmt(k, cfg.threshold(k)),
+                            fontFamily = GaugeFont,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (cfg.on(k)) c.live else MaterialTheme.colorScheme.outline,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.width(120.dp),
+                        )
+                        OutlinedButton(onClick = { store.setThreshold(k, cfg.threshold(k) + k.step) }, enabled = cfg.on(k), modifier = Modifier.size(56.dp)) { Text("+") }
+                    }
+                }
             }
         }
     }

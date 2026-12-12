@@ -20,9 +20,11 @@ import com.ccwatchdog.vag.ModuleScanner
 import com.ccwatchdog.vag.StoredDtc
 import com.ccwatchdog.vag.VagModule
 import com.ccwatchdog.vag.VagModules
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -48,12 +50,17 @@ data class VagUi(
     val probeError: String? = null,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class VagViewModel(app: Application) : AndroidViewModel(app) {
     private val wa = app as WatchdogApp
     private val dao = wa.database.vag()
 
-    val modules: StateFlow<List<VagModuleEntity>> = dao.observeModules().safeDb().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val capabilities: StateFlow<List<CapabilityEntity>> = dao.observeCapabilities().safeDb().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val modules: StateFlow<List<VagModuleEntity>> = wa.vehicle.activeCarId
+        .flatMapLatest { carId -> dao.observeModules(carId).safeDb() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val capabilities: StateFlow<List<CapabilityEntity>> = wa.vehicle.activeCarId
+        .flatMapLatest { carId -> dao.observeCapabilities(carId).safeDb() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private val _ui = MutableStateFlow(VagUi())
     val ui: StateFlow<VagUi> = _ui
@@ -65,6 +72,7 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
     fun scan() {
         if (_ui.value.scanning || wa.session.state.value.phase != Phase.READY) return
         val opts = _ui.value
+        val carId = wa.vehicle.activeCarId.value
         viewModelScope.launch {
             _ui.value = opts.copy(scanning = true, progress = "подготовка…", error = null)
             val rep = wa.liveData.exclusive { proto ->
@@ -76,13 +84,13 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.value = _ui.value.copy(scanning = false, progress = null, error = "нет связи с адаптером")
                 return@launch
             }
-            rep.results.forEach { save(it) }
-            saveAdapterCapabilities(rep.results, opts.tp20)
+            rep.results.forEach { save(carId, it) }
+            saveAdapterCapabilities(carId, rep.results, opts.tp20)
             rep.monitor?.let { ev ->
                 dao.upsertCapability(
                     CapabilityEntity(
                         "adapter.tp20_monitor", "Прослушивание шины после открытия TP2.0 (ATMA)",
-                        if (ev.contains("ЕСТЬ кадры")) SupportStatus.SUPPORTED.name else SupportStatus.UNVERIFIED.name, ev, System.currentTimeMillis(),
+                        if (ev.contains("ЕСТЬ кадры")) SupportStatus.SUPPORTED.name else SupportStatus.UNVERIFIED.name, ev, System.currentTimeMillis(), carId,
                     ),
                 )
             }
@@ -90,7 +98,7 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                 dao.upsertCapability(
                     CapabilityEntity(
                         "adapter.raw_can", "VIECAR: сырые кадры CAN (ATCAF0), самопроверка 02 01 00",
-                        if (ok) SupportStatus.SUPPORTED.name else SupportStatus.UNSUPPORTED.name, ev, System.currentTimeMillis(),
+                        if (ok) SupportStatus.SUPPORTED.name else SupportStatus.UNSUPPORTED.name, ev, System.currentTimeMillis(), carId,
                     ),
                 )
             }
@@ -161,7 +169,7 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                 null, ClearOutcome.Disconnected -> "связь потеряна — стёрто ли, неизвестно; перечитайте ошибки сканированием"
                 is ClearOutcome.NotSent -> "не стирали: ${out.reason}"
                 is ClearOutcome.Done -> {
-                    saveClear(m, entity, out)
+                    saveClear(wa.vehicle.activeCarId.value, m, entity, out)
                     DtcClearer.answerText(out.answer) + ". " + when {
                         out.after == null -> "Перечитать не удалось — состояние неизвестно."
                         out.after.isEmpty() -> "После перечитывания ошибок нет."
@@ -175,7 +183,7 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun saveClear(m: VagModule, entity: VagModuleEntity, out: ClearOutcome.Done) {
+    private suspend fun saveClear(carId: String, m: VagModule, entity: VagModuleEntity, out: ClearOutcome.Done) {
         val now = System.currentTimeMillis()
         fun codes(l: List<String>?) = l?.let { it.joinToString(" ") { e -> StoredDtc.parse(m.address, e).code }.ifEmpty { "нет" } } ?: "перечитать не удалось"
         wa.database.diagnostics().insertOperation(
@@ -187,6 +195,7 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                 after = codes(out.after),
                 result = DtcClearer.answerText(out.answer),
                 error = (out.answer as? DtcClearAnswer.NoAnswer)?.reason,
+                carId = carId,
             ),
         )
         out.after?.let { dao.upsertModule(entity.copy(dtcs = it.joinToString(";"), checkedAt = now, lastOkAt = now)) }
@@ -195,11 +204,11 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
             is DtcClearAnswer.Negative -> if (a.code == 0x11 || a.code == 0x12) SupportStatus.UNSUPPORTED else SupportStatus.UNVERIFIED
             is DtcClearAnswer.NoAnswer -> SupportStatus.UNVERIFIED
         }
-        dao.upsertCapability(CapabilityEntity("block.%02X.dtc_clear".format(m.address), m.label, status.name, "${out.request}: ${DtcClearer.answerText(out.answer)}", now))
+        dao.upsertCapability(CapabilityEntity("block.%02X.dtc_clear".format(m.address), m.label, status.name, "${out.request}: ${DtcClearer.answerText(out.answer)}", now, carId))
     }
 
-    private suspend fun save(r: ModuleScan) {
-        val prev = dao.module(r.module.address)
+    private suspend fun save(carId: String, r: ModuleScan) {
+        val prev = dao.module(carId, r.module.address)
         val ok = r.status == SupportStatus.SUPPORTED
         dao.upsertModule(
             VagModuleEntity(
@@ -216,26 +225,27 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                 notes = r.notes.joinToString("\n").ifEmpty { null },
                 checkedAt = r.checkedAtMillis,
                 lastOkAt = if (ok) r.checkedAtMillis else prev?.lastOkAt,
+                carId = carId,
             ),
         )
         val evidence = (listOfNotNull(r.protocol?.let { "ответ по $it" }, r.partNumber, r.identification) + r.notes).joinToString("; ").ifEmpty { "нет ответа" }
-        dao.upsertCapability(CapabilityEntity("block.%02X.identify".format(r.module.address), r.module.label, r.status.name, evidence, r.checkedAtMillis))
+        dao.upsertCapability(CapabilityEntity("block.%02X.identify".format(r.module.address), r.module.label, r.status.name, evidence, r.checkedAtMillis, carId))
         if (r.dtcs != null) {
-            dao.upsertCapability(CapabilityEntity("block.%02X.uds_dtc_read".format(r.module.address), r.module.label, SupportStatus.SUPPORTED.name, "UDS 19 02: кодов ${r.dtcs.size}", r.checkedAtMillis))
+            dao.upsertCapability(CapabilityEntity("block.%02X.uds_dtc_read".format(r.module.address), r.module.label, SupportStatus.SUPPORTED.name, "UDS 19 02: кодов ${r.dtcs.size}", r.checkedAtMillis, carId))
         }
         if (r.kwpDtcs != null) {
-            dao.upsertCapability(CapabilityEntity("block.%02X.kwp_dtc_read".format(r.module.address), r.module.label, SupportStatus.SUPPORTED.name, "TP2.0 KWP 18: кодов ${r.kwpDtcs.size}", r.checkedAtMillis))
+            dao.upsertCapability(CapabilityEntity("block.%02X.kwp_dtc_read".format(r.module.address), r.module.label, SupportStatus.SUPPORTED.name, "TP2.0 KWP 18: кодов ${r.kwpDtcs.size}", r.checkedAtMillis, carId))
         }
     }
 
-    private suspend fun saveAdapterCapabilities(results: List<ModuleScan>, tp20: Boolean) {
+    private suspend fun saveAdapterCapabilities(carId: String, results: List<ModuleScan>, tp20: Boolean) {
         val now = System.currentTimeMillis()
         val uds = results.count { it.protocol == "UDS" }
         dao.upsertCapability(
             CapabilityEntity(
                 "adapter.uds_physical", "VIECAR: UDS по физическим адресам (ATSH/ATCRA/ATFCSH)",
                 if (uds > 0) SupportStatus.SUPPORTED.name else SupportStatus.UNVERIFIED.name,
-                "ответили по UDS: $uds из ${results.size}", now,
+                "ответили по UDS: $uds из ${results.size}", now, carId,
             ),
         )
         if (tp20) {
@@ -245,7 +255,7 @@ class VagViewModel(app: Application) : AndroidViewModel(app) {
                 CapabilityEntity(
                     "adapter.tp20", "VIECAR: VW TP2.0 (ELM протокол B)",
                     if (t > 0) SupportStatus.SUPPORTED.name else SupportStatus.UNVERIFIED.name,
-                    "каналов открыто: $t, попыток: $tried", now,
+                    "каналов открыто: $t, попыток: $tried", now, carId,
                 ),
             )
         }

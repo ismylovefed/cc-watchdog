@@ -85,6 +85,122 @@ class Tp20GroupReader(
 
     /** Идёт перебор DID ([probeDidsAt]): разрешены чтения 22 xxxx в его диапазоне. */
     private var didProbe: IntRange? = null
+    /** Разрешённые для записи команды в рамках [writeBcmDidAt] (10 03 и 2E <did>). */
+    private var activeWriteDid: Int? = null
+
+    /** Чтение номера детали (22 F187) и одного DID блока (22 xxxx) у центральной электроники (TP2.0 20). Только чтение. */
+    suspend fun readBcmDidAt(address: Int, did: Int): Result<CodingRead> {
+        require(address in CODING_READ_TP20) { "чтение DID по адресу %02X не разрешено".format(address) }
+        require(did in READABLE_BCM_DIDS) { "DID %04X не в списке чтения".format(did) }
+        return openSession(address) { s ->
+            s.didProbe = did..did
+            try {
+                s.keepAlive()
+                CodingRead(s.request(READ_F187), s.request(listOf(0x22, did shr 8, did and 0xFF)))
+            } finally {
+                s.didProbe = null
+            }
+        }
+    }
+
+    sealed interface WriteOutcome {
+        /** Записано и перечитано; [readBack] — байты после 62 <did>. */
+        data class Done(val partNumber: String?, val written: List<Int>, val readBack: List<Int>?) : WriteOutcome
+        /** До отправки 2E: номер детали не совпал, текущее значение изменилось, либо блок отказал в 10 03. */
+        data class Refused(val reason: String) : WriteOutcome
+        /** Блок ответил 7F 2E <nrc> на команду записи. */
+        data class Negative(val nrc: Int) : WriteOutcome
+        /** Связь оборвалась после отправки 2E — состояние блока неизвестно (UNKNOWN_AFTER_WRITE). */
+        data class UnknownAfterWrite(val reason: String) : WriteOutcome
+    }
+
+    /**
+     * Этап 6: запись DID в центральную электронику (TP2.0 20, [expectedPart]):
+     *  1) проверка номера детали (22 F187),
+     *  2) чтение текущего значения (22 <did>) и сверка с [expectedBefore],
+     *  3) расширенная сессия (10 03) — при NRC 33 / отказе запись НЕ отправляется,
+     *  4) одиночная запись (2E <did> <data>) без повторов,
+     *  5) перечитывание (22 <did>).
+     */
+    suspend fun writeBcmDidAt(
+        address: Int,
+        did: Int,
+        expectedPart: String,
+        expectedBefore: List<Int>?,
+        data: List<Int>,
+    ): WriteOutcome {
+        require(address in CODING_WRITE_TP20) { "запись по адресу %02X не разрешена".format(address) }
+        require(did in WRITABLE_BCM_DIDS) { "запись DID %04X не разрешена".format(did) }
+        require(data.isNotEmpty() && data.all { it in 0..0xFF }) { "некорректные байты для записи" }
+
+        var writeSent = false
+        var partNumber: String? = null
+        val res = openSession(address) { s ->
+            s.didProbe = did..did
+            try {
+                s.keepAlive()
+                val f187 = s.request(READ_F187)
+                partNumber = f187?.takeIf { it.size > 3 && it[0] == 0x62 }?.drop(3)
+                    ?.map { if (it in 0x20..0x7E) it.toChar() else ' ' }?.joinToString("")?.trim()
+                if (partNumber == null) {
+                    return@openSession WriteOutcome.Refused("номер детали не прочитан (22 F187) — запись отменена")
+                }
+                if (partNumber != expectedPart) {
+                    return@openSession WriteOutcome.Refused("номер детали $partNumber, а не $expectedPart — другой блок, запись отменена")
+                }
+                val readCmd = listOf(0x22, did shr 8, did and 0xFF)
+                val beforeMsg = s.request(readCmd)
+                    ?: return@openSession WriteOutcome.Refused("не удалось прочитать текущее значение %04X перед записью".format(did))
+                if (beforeMsg.firstOrNull() == 0x7F) {
+                    return@openSession WriteOutcome.Refused("чтение %04X: ".format(did) + UdsClient.nrcText(beforeMsg.getOrElse(2) { 0 }))
+                }
+                if (beforeMsg.size <= 3 || beforeMsg[0] != 0x62) {
+                    return@openSession WriteOutcome.Refused("неожиданный ответ при чтении %04X".format(did))
+                }
+                val current = beforeMsg.drop(3)
+                if (expectedBefore != null && current != expectedBefore) {
+                    return@openSession WriteOutcome.Refused(
+                        "значение в блоке изменилось (${current.joinToString(" ") { "%02X".format(it) }}) — перечитайте и повторите",
+                    )
+                }
+
+                s.activeWriteDid = did
+                s.reopenIfNeeded("10 03")?.let {
+                    return@openSession WriteOutcome.Refused("канал не переоткрылся: $it")
+                }
+                val ext = s.request(EXTENDED_SESSION)
+                    ?: return@openSession WriteOutcome.Refused("блок не ответил на расширенную сессию (10 03)")
+                if (ext.firstOrNull() == 0x7F) {
+                    return@openSession WriteOutcome.Refused("расширенная сессия (10 03): " + UdsClient.nrcText(ext.getOrElse(2) { 0 }))
+                }
+                if (ext.firstOrNull() != 0x50) {
+                    return@openSession WriteOutcome.Refused("неожиданный ответ на 10 03: " + ext.joinToString(" ") { "%02X".format(it) })
+                }
+
+                val writeCmd = listOf(0x2E, did shr 8, did and 0xFF) + data
+                writeSent = true
+                val wr = s.request(writeCmd)
+                    ?: return@openSession WriteOutcome.UnknownAfterWrite("нет ответа на 2E %04X — перечитайте блок".format(did))
+                if (wr.firstOrNull() == 0x7F) {
+                    return@openSession WriteOutcome.Negative(wr.getOrElse(2) { 0 })
+                }
+                if (wr.firstOrNull() != 0x6E) {
+                    return@openSession WriteOutcome.UnknownAfterWrite("неожиданный ответ на 2E: " + wr.joinToString(" ") { "%02X".format(it) })
+                }
+
+                val afterMsg = s.request(readCmd)
+                val after = afterMsg?.takeIf { it.size > 3 && it[0] == 0x62 }?.drop(3)
+                WriteOutcome.Done(partNumber, data, after)
+            } finally {
+                s.activeWriteDid = null
+                s.didProbe = null
+            }
+        }
+        return res.getOrElse { e ->
+            if (writeSent) WriteOutcome.UnknownAfterWrite(e.message ?: "связь потеряна после отправки записи")
+            else WriteOutcome.Refused(e.message ?: "канал не открылся")
+        }
+    }
 
     /**
      * Перебор DID сервисом 22 по TP2.0 — поиск кодирования подблока датчика дождя (согласие владельца 18.11.2026
@@ -442,15 +558,52 @@ class Tp20GroupReader(
         return kwp.size == 3 && kwp[0] == 0x22 && ((kwp[1] shl 8) or kwp[2]) in r
     }
 
+    private fun isCodingWrite(kwp: List<Int>): Boolean {
+        val did = activeWriteDid ?: return false
+        return kwp == EXTENDED_SESSION ||
+            (kwp.size > 3 && kwp[0] == 0x2E && ((kwp[1] shl 8) or kwp[2]) == did)
+    }
+
     private suspend fun request(kwp: List<Int>): IntArray? {
-        check(allowed(kwp) || isProbeRead(kwp)) { "запрос не разрешён: $kwp" }
+        check(allowed(kwp) || isProbeRead(kwp) || isCodingWrite(kwp)) { "запрос не разрешён: $kwp" }
         lostFrame = false
-        val frame = dataFrame(txSeq, kwp)
+        val stream = listOf((kwp.size shr 8) and 0xFF, kwp.size and 0xFF) + kwp
+        val chunks = stream.chunked(7)
+        for (i in 0 until chunks.size - 1) {
+            val frame = "0%X".format(txSeq and 0x0F) + chunks[i].joinToString("") { "%02X".format(it) }
+            val ackSeq = (txSeq + 1) and 0x0F
+            txSeq = ackSeq
+            var r = tx(frame, 1)
+            var acked = false
+            for (wait in 0 until 4) {
+                val fs = Tp20Client.frames(r)
+                if (fs.any { it.size == 1 && it[0] == 0xA8 }) {
+                    ecuClosed = true
+                    return null
+                }
+                if (fs.any { it.size == 1 && it[0] == (0xB0 or ackSeq) }) {
+                    acked = true
+                    break
+                }
+                if (fs.any { it.size == 1 && (it[0] shr 4) == 0x9 } || channelTestPending) {
+                    flushChannelTest()
+                    r = tx("A3", 1)
+                    continue
+                }
+                break
+            }
+            if (!acked) {
+                broken = true
+                trace += "нет подтверждения части кадра ${i + 1}/${chunks.size}"
+                return null
+            }
+        }
+        val frame = "1%X".format(txSeq and 0x0F) + chunks.last().joinToString("") { "%02X".format(it) }
         txSeq = (txSeq + 1) and 0x0F
         // Быстрый блок: группа двигателя — 26 байт = подтверждение + 4 кадра; дальше — выученное число.
         // Длина ответа на чтение ошибок заранее неизвестна — ждём с запасом.
         val first = when {
-            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == READ_F187 || kwp == READ_F197 || kwp == READ_CODING || isProbeRead(kwp) -> BURST
+            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == READ_F187 || kwp == READ_F197 || kwp == READ_CODING || isProbeRead(kwp) || isCodingWrite(kwp) -> BURST
             else -> expected[kwp] ?: if (kwp[0] == 0x21) 5 else 2
         }
         var resp = tx(frame, first)
@@ -721,6 +874,14 @@ class Tp20GroupReader(
 
         /** Перебор DID (только 22, только чтение) — центральная электроника, согласие 18.11.2026. */
         val DID_PROBE_TP20 = setOf(BCM_TP20)
+
+        /** DID центральной электроники для чтения по одному: основное кодирование и подблок RLS (0612). */
+        val READABLE_BCM_DIDS = setOf(0x0600, 0x0612)
+
+        /** Разрешённая запись по TP2.0 (этап 6): только BCM 20 и только проверенные DID (0600, 0612). */
+        val CODING_WRITE_TP20 = setOf(BCM_TP20)
+        val WRITABLE_BCM_DIDS = setOf(0x0600, 0x0612)
+        val EXTENDED_SESSION = listOf(0x10, 0x03)
 
         /** Стирание всех ошибок: KWP 14 FF 00 — только из [clearDtcs] (блоки [CLEAR_MODULES]). */
         val CLEAR_DTC = listOf(0x14, 0xFF, 0x00)

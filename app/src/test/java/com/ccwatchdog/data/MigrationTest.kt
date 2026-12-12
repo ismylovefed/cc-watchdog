@@ -56,7 +56,31 @@ class MigrationTest {
         }
     }
 
+    @Test fun v4ToV5AddsCarId() {
+        helper.createDatabase(DB5, 4).use { db ->
+            db.execSQL(
+                "INSERT INTO vag_module (address, name, status, checked_at) VALUES (23, 'Комбинация приборов', 'SUPPORTED', 1000)",
+            )
+            db.execSQL(
+                "INSERT INTO capability (id, target, status, evidence, checked_at) VALUES ('c1', 't', 'SUPPORTED', 'ok', 1000)",
+            )
+        }
+        helper.runMigrationsAndValidate(DB5, 5, true, *WatchdogDatabase.MIGRATIONS).use { db ->
+            db.query("SELECT car_id, address FROM vag_module").use { c ->
+                c.moveToFirst()
+                assertEquals("", c.getString(0))
+                assertEquals(23, c.getInt(1))
+            }
+            db.query("SELECT car_id, id FROM capability").use { c ->
+                c.moveToFirst()
+                assertEquals("", c.getString(0))
+                assertEquals("c1", c.getString(1))
+            }
+        }
+    }
+
     private companion object {
+        const val DB5 = "migration-test-5"
         const val DB4 = "migration-test-4"
         const val DB3 = "migration-test-3"
         const val DB = "migration-test"

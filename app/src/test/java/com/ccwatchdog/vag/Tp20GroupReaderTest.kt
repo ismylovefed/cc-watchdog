@@ -61,6 +61,7 @@ internal class FakeTp20Ecu(
     private var silent = false
     private var rxSeq = 0
     private var txSeq = 0
+    private val rxAssembly = mutableListOf<Int>()
 
     override suspend fun initialize(onStep: (InitStep) -> Unit) = InitReport(emptyList(), true, null, null, true, null, true)
 
@@ -110,6 +111,7 @@ internal class FakeTp20Ecu(
                 } else {
                     rxSeq = 0
                     txSeq = 0
+                    rxAssembly.clear()
                     lines("%03X 00 D0 00 03 40 07 01".format(0x200 + address))
                 }
             }
@@ -124,11 +126,19 @@ internal class FakeTp20Ecu(
                 silent = true
                 lines("300 A8")
             }
+            b[0] shr 4 == 0x0 -> {
+                assertEquals("номер промежуточного кадра тестера", rxSeq, b[0] and 0x0F)
+                rxSeq = (rxSeq + 1) and 0x0F
+                rxAssembly += b.drop(1)
+                lines("300 B%X".format(rxSeq))
+            }
             b[0] shr 4 == 0xB -> AdapterResponse.NoData // подтверждение тестера
             b[0] shr 4 == 0x1 -> {
                 assertEquals("номер кадра тестера", rxSeq, b[0] and 0x0F)
                 rxSeq = (rxSeq + 1) and 0x0F
-                val req = b.drop(3)
+                val full = (rxAssembly + b.drop(1)).toList()
+                rxAssembly.clear()
+                val req = full.drop(2)
                 kwp += req
                 val msg = answer(req)
                 val payload = listOf(msg.size shr 8, msg.size and 0xFF) + msg

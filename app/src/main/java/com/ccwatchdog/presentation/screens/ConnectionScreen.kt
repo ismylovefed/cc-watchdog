@@ -372,7 +372,7 @@ private fun Checklist(snap: BtSnapshot, s: SessionState, selectedDevice: Adapter
 fun PhaseChip(phase: Phase, compact: Boolean = false, reconnecting: Boolean = false) {
     val c = LocalStatusColors.current
     val (text, color) = when (phase) {
-        Phase.IDLE -> (if (compact) "Нет связи" else "Адаптер не подключён") to MaterialTheme.colorScheme.outline
+        Phase.IDLE -> (if (compact) "Нет связи" else "Адаптер не подключён") to c.unsupported
         Phase.CONNECTING -> (if (reconnecting) "Переподключение…" else "Подключение…") to c.unverified
         Phase.INITIALIZING -> "Инициализация…" to c.unverified
         Phase.READY -> (if (compact) "ЭБУ на связи" else "Адаптер и ЭБУ на связи") to c.ok

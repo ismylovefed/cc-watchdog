@@ -94,4 +94,119 @@ class BcmCodingReaderTest {
         assertTrue(e is IllegalArgumentException)
         assertTrue(steering.sent.isEmpty())
     }
+
+    @Test fun readsRlsCoding() = runTest {
+        val rls = listOf(0x62, 0x06, 0x12, 0x02, 0x28, 0xDD)
+        val bcm = FakeTp20Ecu(Tp20GroupReader.BCM_TP20) { req ->
+            when (req) {
+                Tp20GroupReader.READ_F187 -> part
+                listOf(0x22, 0x06, 0x12) -> rls
+                else -> listOf(0x7F, req[0], 0x11)
+            }
+        }
+        val r = BcmCodingReader(bcm, ExchangeLog(clock = { 0L })).readRls().getOrThrow()
+        assertEquals("3AA937087R", r.partNumber)
+        assertEquals(listOf(0x02, 0x28, 0xDD), r.bytes)
+        assertTrue(bcm.kwp.none { it.first() == 0x2E || it.first() == 0x10 })
+    }
+
+    @Test fun writesRlsWithExtendedSessionAndReadBack() = runTest {
+        val store = mutableListOf(0x02, 0x28, 0xDD)
+        val bcm = FakeTp20Ecu(Tp20GroupReader.BCM_TP20) { req ->
+            when {
+                req == Tp20GroupReader.READ_F187 -> part
+                req == listOf(0x22, 0x06, 0x12) -> listOf(0x62, 0x06, 0x12) + store
+                req == listOf(0x10, 0x03) -> listOf(0x50, 0x03)
+                req.take(3) == listOf(0x2E, 0x06, 0x12) -> {
+                    store.clear()
+                    store.addAll(req.drop(3))
+                    listOf(0x6E, 0x06, 0x12)
+                }
+                else -> listOf(0x7F, req[0], 0x11)
+            }
+        }
+        val target = listOf(0x02, 0x28, 0xC9)
+        val out = BcmCodingWriter(bcm, ExchangeLog(clock = { 0L })).write(RlsCoding.DID, listOf(0x02, 0x28, 0xDD), target)
+        assertEquals(Tp20GroupReader.WriteOutcome.Done("3AA937087R", target, target), out)
+        assertEquals(
+            listOf(
+                Tp20GroupReader.READ_F187,
+                listOf(0x22, 0x06, 0x12),
+                listOf(0x10, 0x03),
+                listOf(0x2E, 0x06, 0x12, 0x02, 0x28, 0xC9),
+                listOf(0x22, 0x06, 0x12),
+            ),
+            bcm.kwp,
+        )
+    }
+
+    @Test fun writesFull30ByteBcmCodingOverMultiFrameTp20() = runTest {
+        val coding30 = MutableList(30) { it }
+        val bcm = FakeTp20Ecu(Tp20GroupReader.BCM_TP20) { req ->
+            when {
+                req == Tp20GroupReader.READ_F187 -> part
+                req == Tp20GroupReader.READ_CODING -> listOf(0x62, 0x06, 0x00) + coding30
+                req == listOf(0x10, 0x03) -> listOf(0x50, 0x03)
+                req.take(3) == listOf(0x2E, 0x06, 0x00) -> {
+                    coding30.clear()
+                    coding30.addAll(req.drop(3))
+                    listOf(0x6E, 0x06, 0x00)
+                }
+                else -> listOf(0x7F, req[0], 0x11)
+            }
+        }
+        val before = List(30) { it }
+        val ch = BcmVerifiedBits.ALL.first { it.id == "ch" }
+        val target = ch.toggled(before, true)!!
+        val out = BcmCodingWriter(bcm, ExchangeLog(clock = { 0L })).write(0x0600, before, target)
+        assertEquals(Tp20GroupReader.WriteOutcome.Done("3AA937087R", target, target), out)
+        assertEquals(target, coding30)
+    }
+
+    @Test fun refusesWriteWhenPartMismatchOrSecurityDenied() = runTest {
+        val otherPart = listOf(0x62, 0xF1, 0x87) + "3AA937087G ".map { it.code }
+        val bcmWrong = FakeTp20Ecu(Tp20GroupReader.BCM_TP20) { req ->
+            if (req == Tp20GroupReader.READ_F187) otherPart else listOf(0x62, 0x06, 0x12, 0x02, 0x28, 0xDD)
+        }
+        val r1 = BcmCodingWriter(bcmWrong, ExchangeLog(clock = { 0L })).write(RlsCoding.DID, listOf(0x02, 0x28, 0xDD), listOf(0x02, 0x28, 0xC9))
+        assertTrue(r1 is Tp20GroupReader.WriteOutcome.Refused)
+        assertTrue(bcmWrong.kwp.none { it.first() == 0x10 || it.first() == 0x2E })
+
+        val bcmDenied = FakeTp20Ecu(Tp20GroupReader.BCM_TP20) { req ->
+            when (req) {
+                Tp20GroupReader.READ_F187 -> part
+                listOf(0x22, 0x06, 0x12) -> listOf(0x62, 0x06, 0x12, 0x02, 0x28, 0xDD)
+                listOf(0x10, 0x03) -> listOf(0x7F, 0x10, 0x33)
+                else -> listOf(0x7F, req[0], 0x11)
+            }
+        }
+        val r2 = BcmCodingWriter(bcmDenied, ExchangeLog(clock = { 0L })).write(RlsCoding.DID, listOf(0x02, 0x28, 0xDD), listOf(0x02, 0x28, 0xC9))
+        assertTrue(r2 is Tp20GroupReader.WriteOutcome.Refused)
+        assertTrue((r2 as Tp20GroupReader.WriteOutcome.Refused).reason.contains("доступ запрещён"))
+        assertTrue(bcmDenied.kwp.none { it.first() == 0x2E })
+        assertEquals(false, Tp20GroupReader.allowed(listOf(0x10, 0x03)))
+        assertEquals(false, Tp20GroupReader.allowed(listOf(0x2E, 0x06, 0x12, 0x02, 0x28, 0xDD)))
+    }
+
+    @Test fun returnsUnknownAfterWriteWhenConnectionDropsOn2E() = runTest {
+        val bcm = FakeTp20Ecu(Tp20GroupReader.BCM_TP20) { req ->
+            when (req) {
+                Tp20GroupReader.READ_F187 -> part
+                listOf(0x22, 0x06, 0x12) -> listOf(0x62, 0x06, 0x12, 0x02, 0x28, 0xDD)
+                listOf(0x10, 0x03) -> listOf(0x50, 0x03)
+                else -> listOf(0x7F, req[0], 0x11)
+            }
+        }
+        val dropping = object : com.ccwatchdog.obd.elm.AdapterProtocol {
+            override suspend fun initialize(onStep: (com.ccwatchdog.obd.elm.InitStep) -> Unit) = bcm.initialize(onStep)
+            override suspend fun sendNoWait(command: String, timeoutMs: Long) = bcm.sendNoWait(command, timeoutMs)
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): com.ccwatchdog.obd.elm.AdapterResponse {
+                // Второй 0x1*-кадр 2E (последний байт C9) рвёт связь.
+                if (command.startsWith("1") && command.contains("C9")) return com.ccwatchdog.obd.elm.AdapterResponse.Disconnected("обрыв")
+                return bcm.send(command, timeoutMs, retries)
+            }
+        }
+        val out = BcmCodingWriter(dropping, ExchangeLog(clock = { 0L })).write(RlsCoding.DID, listOf(0x02, 0x28, 0xDD), listOf(0x02, 0x28, 0xC9))
+        assertTrue(out is Tp20GroupReader.WriteOutcome.UnknownAfterWrite)
+    }
 }

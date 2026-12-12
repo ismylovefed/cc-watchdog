@@ -14,8 +14,9 @@ import com.ccwatchdog.vag.Tp20GroupReader
 import com.ccwatchdog.data.VehicleStore
 import com.ccwatchdog.vehicle.VinDecoder
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -52,11 +53,11 @@ private const val KEY_HISTORY = "history"
 /** Наборы групп: подписи — по источникам из docs/research (для CDAB/0AM не сверены). */
 val PRESETS: Map<Int, List<Pair<String, String>>> = mapOf(
     0x01 to listOf("Разгон" to "3, 20, 115", "Основные" to "1, 3, 14, 20, 115", "Все 1–127" to "1-127"),
-    0x02 to listOf("Сцепления" to CLUTCH_GROUPS, "Масло и передача" to "11, 22", "Все 1–127" to "1-127"),
+    0x02 to listOf("Сцепления" to CLUTCH_GROUPS, "Масло и передача" to "11, 22", "Условия ошибок (235–254)" to "235-254", "Все 1–127" to "1-127"),
 )
 
 /** Одна проверка сцеплений: запас хода и зазор K1/K2, мм (по SSP 94). */
-data class ClutchRecord(val at: Long, val k1Reserve: Double?, val k2Reserve: Double?, val k1Gap: Double?, val k2Gap: Double?) {
+data class ClutchRecord(val at: Long, val k1Reserve: Double?, val k2Reserve: Double?, val k1Gap: Double?, val k2Gap: Double?, val carId: String? = null) {
     companion object {
         private fun org.json.JSONObject.num(k: String) = if (isNull(k) || !has(k)) null else getDouble(k)
 
@@ -65,7 +66,8 @@ data class ClutchRecord(val at: Long, val k1Reserve: Double?, val k2Reserve: Dou
                 put(
                     org.json.JSONObject().put("at", r.at)
                         .put("k1r", r.k1Reserve ?: org.json.JSONObject.NULL).put("k2r", r.k2Reserve ?: org.json.JSONObject.NULL)
-                        .put("k1g", r.k1Gap ?: org.json.JSONObject.NULL).put("k2g", r.k2Gap ?: org.json.JSONObject.NULL),
+                        .put("k1g", r.k1Gap ?: org.json.JSONObject.NULL).put("k2g", r.k2Gap ?: org.json.JSONObject.NULL)
+                        .put("carId", r.carId ?: org.json.JSONObject.NULL),
                 )
             }
         }.toString()
@@ -74,7 +76,10 @@ data class ClutchRecord(val at: Long, val k1Reserve: Double?, val k2Reserve: Dou
             val a = org.json.JSONArray(s ?: return emptyList())
             (0 until a.length()).map { i ->
                 val o = a.getJSONObject(i)
-                ClutchRecord(o.getLong("at"), o.num("k1r"), o.num("k2r"), o.num("k1g"), o.num("k2g"))
+                ClutchRecord(
+                    o.getLong("at"), o.num("k1r"), o.num("k2r"), o.num("k1g"), o.num("k2g"),
+                    o.optString("carId").takeIf { !o.isNull("carId") && it.isNotBlank() },
+                )
             }
         }.getOrDefault(emptyList())
     }
@@ -83,8 +88,8 @@ data class ClutchRecord(val at: Long, val k1Reserve: Double?, val k2Reserve: Dou
 /** Чтение групп измерений блоков 01/02 по TP2.0 (только 21 xx). Опрос приборов на это время приостановлен. */
 class GroupsViewModel(app: Application) : AndroidViewModel(app) {
     private val wa = app as WatchdogApp
-    private val _ui = MutableStateFlow(GroupsUi())
-    val ui: StateFlow<GroupsUi> = _ui
+    private val _ui = kotlinx.coroutines.flow.MutableStateFlow(GroupsUi())
+    val ui: kotlinx.coroutines.flow.StateFlow<GroupsUi> = _ui
     private var job: Job? = null
 
     fun setAddress(a: Int) {
@@ -97,9 +102,11 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
     fun stop() { job?.cancel() }
 
     private val prefs = app.getSharedPreferences("clutch", android.content.Context.MODE_PRIVATE)
-    private val _history = MutableStateFlow(ClutchRecord.fromJson(prefs.getString(KEY_HISTORY, null)))
-    /** Прошлые проверки сцеплений, новые первыми. */
-    val history: StateFlow<List<ClutchRecord>> = _history
+    private val allHistory = kotlinx.coroutines.flow.MutableStateFlow(ClutchRecord.fromJson(prefs.getString(KEY_HISTORY, null)))
+    /** Прошлые проверки сцеплений текущего автомобиля, новые первыми. */
+    val history: kotlinx.coroutines.flow.StateFlow<List<ClutchRecord>> = combine(allHistory, wa.vehicle.activeCarId) { list, _ ->
+        list.filter { wa.vehicle.belongsToActive(it.carId) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, allHistory.value.filter { wa.vehicle.belongsToActive(it.carId) })
 
     /** Проверка коробки: блок 02, группы 11, 22, 95–97 и 115–117. */
     fun readClutch() {
@@ -108,12 +115,19 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
         read()
     }
 
-    private fun saveClutch(results: Map<Int, GroupRead>) {
+    /** Условия двух последних ошибок DSG (SSP 94, группы 235–254, только 21 xx). */
+    fun readFaultConditions() {
+        if (_ui.value.running) return
+        _ui.value = _ui.value.copy(address = 0x02, groups = "235-254")
+        read()
+    }
+
+    private fun saveClutch(carId: String, results: Map<Int, GroupRead>) {
         val (k1, k2) = KwpGroups.clutchReserve(results)
         val (g1, g2) = KwpGroups.clutchGap(results)
         if (k1 == null && k2 == null && g1 == null && g2 == null) return
-        val list = (listOf(ClutchRecord(System.currentTimeMillis(), k1, k2, g1, g2)) + _history.value).take(30)
-        _history.value = list
+        val list = (listOf(ClutchRecord(System.currentTimeMillis(), k1, k2, g1, g2, carId)) + allHistory.value).take(60)
+        allHistory.value = list
         prefs.edit().putString(KEY_HISTORY, ClutchRecord.toJson(list)).apply()
     }
 
@@ -150,8 +164,8 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
                 else -> null
             }
             _ui.value = _ui.value.copy(error = error)
-            saveCapability(u.address, results, error)
-            if (u.address == 0x02) saveClutch(results)
+            saveCapability(wa.vehicle.activeCarId.value, u.address, results, error)
+            if (u.address == 0x02) saveClutch(wa.vehicle.activeCarId.value, results)
         }
     }
 
@@ -283,7 +297,7 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
         return "%.2f;%d;".format(Locale.US, tMs / 1000.0, r.group) + (values + List((8 - values.size).coerceAtLeast(0)) { "" }).take(8).joinToString(";") + ";" + raw
     }
 
-    private suspend fun saveCapability(address: Int, results: Map<Int, GroupRead>, error: String?) {
+    private suspend fun saveCapability(carId: String, address: Int, results: Map<Int, GroupRead>, error: String?) {
         val ok = results.values.count { it is GroupRead.Ok }
         wa.database.vag().upsertCapability(
             CapabilityEntity(
@@ -292,6 +306,7 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
                 if (ok > 0) SupportStatus.SUPPORTED.name else SupportStatus.UNVERIFIED.name,
                 error ?: "прочитано групп: $ok из ${results.size}",
                 System.currentTimeMillis(),
+                carId,
             ),
         )
     }

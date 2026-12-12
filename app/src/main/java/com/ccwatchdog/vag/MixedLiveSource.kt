@@ -89,7 +89,15 @@ class MixedLiveSource(
                     }
                 } while (tpEcus.size == 1 && coroutineContext.isActive)
             }
-            if (r.isFailure) return Result.failure(r.exceptionOrNull()!!)
+            if (r.isFailure) {
+                val err = r.exceptionOrNull()!!
+                if (err is Tp20GroupReader.Disconnected) return Result.failure(err)
+                // На машине без TP2.0 (или если блок не открыл канал) не блокируем OBD/щиток.
+                if (tpEcus.size == 1 && (obd.isNotEmpty() || dids.isNotEmpty())) {
+                    return clusterAndObd(proto, obd, dids)
+                }
+                return Result.failure(err)
+            }
         }
         return Result.success(Unit)
     }

@@ -85,15 +85,26 @@ class WatchdogApp : Application() {
         appScope.launch {
             session.state.map { it.phase }.distinctUntilChanged().collect { phase ->
                 if (phase == com.ccwatchdog.obd.Phase.READY) {
+                    peaks.reset()
+                    vehicle.beginSession()
                     kotlinx.coroutines.delay(1500) // дать опросу приборов выйти на обнаружение блоков
-                    // ОЖ и впуск в момент подключения — для калибровки масла DSG по холодному пуску (OBD 01 05/0F, чтение).
-                    runCatching { liveData.exclusive { dsgOilCollector.readStart(it, System.currentTimeMillis()) } }
-                        .onFailure { exchangeLog.error("температуры при подключении: ${it.message}") }
-                    runCatching { liveData.exclusive { com.ccwatchdog.vehicle.VehicleIdReader(it).read() } }
-                        .onFailure { exchangeLog.error("идентификация (09 02): ${it.message}") }
-                        .getOrNull()?.let(vehicle::apply)
+                    // Сначала опознание машины (09 02 / 09 04 / 09 0A), затем температуры холодного пуска — строго под её carId.
+                    runCatching {
+                        liveData.exclusive { proto ->
+                            val id = runCatching { com.ccwatchdog.vehicle.VehicleIdReader(proto).read() }
+                                .onFailure { exchangeLog.error("идентификация (09 02): ${it.message}") }
+                                .getOrNull()
+                            val carId = vehicle.apply(id)
+                            dsgOil.setActiveCar(carId)
+                            runCatching { dsgOilCollector.readStart(proto, System.currentTimeMillis(), carId) }
+                                .onFailure { exchangeLog.error("температуры при подключении: ${it.message}") }
+                        }
+                    }
                 }
             }
+        }
+        appScope.launch {
+            vehicle.activeCarId.collect { dsgOil.setActiveCar(it) }
         }
         appScope.launch {
             // Foreground-сервис живёт ровно столько, сколько идёт запись.
@@ -105,7 +116,7 @@ class WatchdogApp : Application() {
 
     val database by lazy { WatchdogDatabase.create(this) }
 
-    val recorder by lazy { Recorder(appScope, database.telemetry(), liveData, session) }
+    val recorder by lazy { Recorder(appScope, database.telemetry(), liveData, session, carId = { vehicle.activeCarId.value }) }
 
     val events by lazy {
         EventRecorder(
@@ -157,8 +168,15 @@ class WatchdogApp : Application() {
 
     val dashboards by lazy { DashboardStore(getSharedPreferences("dashboards", Context.MODE_PRIVATE)) }
 
-    /** Калибровка масла DSG по холодным пускам (владелец 18.11.2026). */
-    val dsgOil by lazy { com.ccwatchdog.data.DsgOilStore(getSharedPreferences("dsg_oil", Context.MODE_PRIVATE), exchangeLog) }
+    /** Калибровка масла DSG по холодным пускам (владелец 18.11.2026), раздельно по машинам. */
+    val dsgOil by lazy {
+        com.ccwatchdog.data.DsgOilStore(
+            getSharedPreferences("dsg_oil", Context.MODE_PRIVATE),
+            exchangeLog,
+            isLegacyCar = vehicle::isLegacyCar,
+            initialCarId = vehicle.activeCarId.value,
+        )
+    }
     val dsgOilCollector by lazy { com.ccwatchdog.data.DsgOilCollector(appScope, liveData, dsgOil) }
 
     val vehicle by lazy { com.ccwatchdog.data.VehicleStore(getSharedPreferences("vehicle", Context.MODE_PRIVATE)) }

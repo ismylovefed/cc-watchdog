@@ -58,15 +58,33 @@ data class AddressSearchUi(
 class AddressSearchViewModel(app: Application) : AndroidViewModel(app) {
     private val wa = app as WatchdogApp
     private val prefs = app.getSharedPreferences("tp20_addresses", Context.MODE_PRIVATE)
-    private val _ui = MutableStateFlow(
-        AddressSearchUi(found = ModuleIdentity.fromJson(prefs.getString("found", null)), at = prefs.getLong("at", 0L).takeIf { it > 0 }),
-    )
+    private val _ui = MutableStateFlow(loadForCar(wa.vehicle.activeCarId.value))
     val ui: StateFlow<AddressSearchUi> = _ui
     private var job: Job? = null
+
+    init {
+        viewModelScope.launch {
+            wa.vehicle.activeCarId.collect { carId ->
+                if (!_ui.value.running) _ui.value = loadForCar(carId)
+            }
+        }
+    }
+
+    private fun loadForCar(carId: String): AddressSearchUi {
+        val byCar = prefs.getString("found_$carId", null)
+        if (byCar != null) {
+            return AddressSearchUi(found = ModuleIdentity.fromJson(byCar), at = prefs.getLong("at_$carId", 0L).takeIf { it > 0 })
+        }
+        if (wa.vehicle.isLegacyCar(carId)) {
+            return AddressSearchUi(found = ModuleIdentity.fromJson(prefs.getString("found", null)), at = prefs.getLong("at", 0L).takeIf { it > 0 })
+        }
+        return AddressSearchUi()
+    }
 
     fun run() {
         val u = _ui.value
         if (u.running || wa.session.state.value.phase != Phase.READY) return
+        val carId = wa.vehicle.activeCarId.value
         job = viewModelScope.launch {
             _ui.value = u.copy(running = true, progress = "подготовка…", error = null)
             try {
@@ -79,9 +97,9 @@ class AddressSearchViewModel(app: Application) : AndroidViewModel(app) {
                     else -> {
                         val found = res.getOrThrow()
                         val now = System.currentTimeMillis()
-                        prefs.edit().putString("found", ModuleIdentity.toJson(found)).putLong("at", now).apply()
+                        prefs.edit().putString("found_$carId", ModuleIdentity.toJson(found)).putLong("at_$carId", now).apply()
                         _ui.value = _ui.value.copy(found = found, at = now)
-                        wa.exchangeLog.info("поиск TP2.0: найдено ${found.size} — " + found.joinToString(", ") { "%02X".format(it.address) })
+                        wa.exchangeLog.info("поиск TP2.0 [$carId]: найдено ${found.size} — " + found.joinToString(", ") { "%02X".format(it.address) })
                     }
                 }
             } finally {

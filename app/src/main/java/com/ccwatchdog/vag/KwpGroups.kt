@@ -79,15 +79,54 @@ sealed interface GroupRead {
 
 object KwpGroups {
     /** Подписи полей, сверенные на этой машине или по SSP 94 / Ross-Tech: (блок, группа, поле с 1) → (название, единица). */
-    val LABELS: Map<Triple<Int, Int, Int>, Pair<String, String>> = mapOf(
-        Triple(0x02, 11, 1) to ("Температура масла коробки (G510)" to "°C"),
-        Triple(0x02, 22, 1) to ("Селектор" to ""),
-        Triple(0x02, 22, 2) to ("Включённая передача" to ""),
-        Triple(0x02, 95, 1) to ("K1: положение 0" to ""), Triple(0x02, 96, 3) to ("K1: положение 3" to ""),
-        Triple(0x02, 97, 1) to ("K1: открыто" to ""), Triple(0x02, 97, 2) to ("K1: закрыто" to ""),
-        Triple(0x02, 115, 1) to ("K2: положение 0" to ""), Triple(0x02, 116, 3) to ("K2: положение 3" to ""),
-        Triple(0x02, 117, 1) to ("K2: открыто" to ""), Triple(0x02, 117, 2) to ("K2: закрыто" to ""),
-    )
+    val LABELS: Map<Triple<Int, Int, Int>, Pair<String, String>> = buildMap {
+        put(Triple(0x02, 11, 1), "Температура масла коробки (G510)" to "°C")
+        put(Triple(0x02, 22, 1), "Селектор" to "")
+        put(Triple(0x02, 22, 2), "Включённая передача" to "")
+        put(Triple(0x02, 95, 1), "K1: положение 0" to "")
+        put(Triple(0x02, 96, 3), "K1: положение 3" to "")
+        put(Triple(0x02, 97, 1), "K1: открыто" to "")
+        put(Triple(0x02, 97, 2), "K1: закрыто" to "")
+        put(Triple(0x02, 115, 1), "K2: положение 0" to "")
+        put(Triple(0x02, 116, 3), "K2: положение 3" to "")
+        put(Triple(0x02, 117, 1), "K2: открыто" to "")
+        put(Triple(0x02, 117, 2), "K2: закрыто" to "")
+        // Условия двух последних ошибок DQ200 по Škoda SSP 94 (235–242 — последняя, 245–252 — предпоследняя).
+        for (base in listOf(235, 245)) {
+            put(Triple(0x02, base, 1), "ID ошибки (SSP 94)" to "")
+            put(Triple(0x02, base, 2), "Пробег при ошибке" to "")
+            put(Triple(0x02, base, 3), "Счётчик" to "")
+            put(Triple(0x02, base, 4), "Давление питания (факт)" to "")
+            put(Triple(0x02, base + 1, 1), "Положение селектора" to "")
+            put(Triple(0x02, base + 1, 2), "Состояние сцеплений" to "")
+            put(Triple(0x02, base + 1, 3), "Заданная передача" to "")
+            put(Triple(0x02, base + 1, 4), "Предвыбранная передача" to "")
+            put(Triple(0x02, base + 2, 1), "Обороты входа" to "")
+            put(Triple(0x02, base + 2, 2), "Обороты выхода" to "")
+            put(Triple(0x02, base + 2, 3), "Обороты вала 1" to "")
+            put(Triple(0x02, base + 2, 4), "Обороты вала 2" to "")
+            put(Triple(0x02, base + 3, 1), "Вилка 1–3: положение" to "")
+            put(Triple(0x02, base + 3, 2), "Вилка 2–4: положение" to "")
+            put(Triple(0x02, base + 3, 3), "Вилка 5–7: положение" to "")
+            put(Triple(0x02, base + 3, 4), "Вилка 6–R: положение" to "")
+            put(Triple(0x02, base + 4, 1), "Клапан 1–3: ток" to "")
+            put(Triple(0x02, base + 4, 2), "Клапан 2–4: ток" to "")
+            put(Triple(0x02, base + 4, 3), "Клапан 5–7: ток" to "")
+            put(Triple(0x02, base + 4, 4), "Клапан 6–R: ток" to "")
+            put(Triple(0x02, base + 5, 1), "Сцепление K1: положение" to "")
+            put(Triple(0x02, base + 5, 2), "Сцепление K2: положение" to "")
+            put(Triple(0x02, base + 5, 3), "Клапан K1: ток" to "")
+            put(Triple(0x02, base + 5, 4), "Клапан K2: ток" to "")
+            put(Triple(0x02, base + 6, 1), "Педаль газа" to "")
+            put(Triple(0x02, base + 6, 2), "Крутящий момент двигателя" to "")
+            put(Triple(0x02, base + 6, 3), "Давление, часть КПП 1: ток" to "")
+            put(Triple(0x02, base + 6, 4), "Давление, часть КПП 2: ток" to "")
+            put(Triple(0x02, base + 7, 1), "Напряжение клеммы 15" to "")
+            put(Triple(0x02, base + 7, 2), "Напряжение клеммы 30 (мотор)" to "")
+            put(Triple(0x02, base + 7, 3), "Температура мехатроника" to "")
+            put(Triple(0x02, base + 7, 4), "Макс. температура сцеплений" to "")
+        }
+    }
 
     fun field(reads: Map<Int, GroupRead>, group: Int, index: Int): GroupField? =
         (reads[group] as? GroupRead.Ok)?.fields?.getOrNull(index - 1)

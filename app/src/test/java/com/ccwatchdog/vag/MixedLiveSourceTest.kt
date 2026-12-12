@@ -69,4 +69,32 @@ class MixedLiveSourceTest {
         assertTrue(s.filter { it.startsWith("0201") || it.startsWith("0322") }.all { it.length == 15 })
         assertTrue(s.indexOf("A8") > s.lastIndexOf("0201"))
     }
+
+    @Test fun fallsBackToObdWhenTp20FailsOnNonTp20Car() = runTest {
+        val sc = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val log = ExchangeLog(clock = { 0L })
+        val session = AdapterSession(sc, { FakeTransport(responder = { reply("OK\r\r>") }) }, log, clock = { 0L })
+        val engine = LiveDataEngine(sc, session, log, clock = { 5L })
+        var obdCalls = 0
+        val noTp20 = object : com.ccwatchdog.obd.elm.AdapterProtocol {
+            override suspend fun initialize(onStep: (com.ccwatchdog.obd.elm.InitStep) -> Unit) =
+                com.ccwatchdog.obd.elm.InitReport(emptyList(), true, null, null, true, null, true)
+            override suspend fun sendNoWait(command: String, timeoutMs: Long) = AdapterResponse.NoData
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse {
+                if (command.startsWith("AT")) return lines("OK")
+                if (command.startsWith("0105")) {
+                    obdCalls++
+                    if (obdCalls >= 2) throw CancellationException("стоп")
+                    return lines("7E8 03 41 05 7A")
+                }
+                return AdapterResponse.NoData
+            }
+        }
+        val keys = setOf(ReadKey(TpPids.ENGINE, TpPids.pid(115, 1)), ReadKey("7E8", 0x05))
+        val src = MixedLiveSource(sc, engine, log, clock = { 7L })
+        val job = launch { src.cycle(noTp20, PollTarget(null, keys)) }
+        testScheduler.advanceUntilIdle()
+        assertTrue(job.isCancelled)
+        assertEquals(82.0, engine.state.value.readings.getValue(ReadKey("7E8", 0x05)).value!!, 0.01)
+    }
 }

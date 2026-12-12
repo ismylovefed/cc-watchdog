@@ -12,20 +12,33 @@ import kotlinx.coroutines.flow.StateFlow
  * Поведение приложения: автоподключение и автозапись поездки (включены по просьбе владельца 24.10.2026);
  * быстрое подтверждение TP2.0 — опыт, выключено (28.10.2026, на машине не проверено).
  */
-data class Behavior(val autoConnect: Boolean = true, val autoRecord: Boolean = true, val fastAck: Boolean = false)
+data class Behavior(
+    val autoConnect: Boolean = true,
+    val autoRecord: Boolean = true,
+    val fastAck: Boolean = false,
+    val keepScreenOn: Boolean = false,
+)
 
 class BehaviorStore(private val prefs: SharedPreferences) {
-    private val _b = MutableStateFlow(Behavior(prefs.getBoolean("auto_connect", true), prefs.getBoolean("auto_record", true), prefs.getBoolean("tp20_fast_ack", false)))
+    private val _b = MutableStateFlow(
+        Behavior(
+            prefs.getBoolean("auto_connect", true),
+            prefs.getBoolean("auto_record", true),
+            prefs.getBoolean("tp20_fast_ack", false),
+            prefs.getBoolean("keep_screen_on", false),
+        ),
+    )
     val behavior: StateFlow<Behavior> = _b
 
     fun setAutoConnect(v: Boolean) = save(_b.value.copy(autoConnect = v))
     fun setAutoRecord(v: Boolean) = save(_b.value.copy(autoRecord = v))
     fun setFastAck(v: Boolean) = save(_b.value.copy(fastAck = v))
+    fun setKeepScreenOn(v: Boolean) = save(_b.value.copy(keepScreenOn = v))
 
     private fun save(b: Behavior) {
         _b.value = b
         prefs.edit().putBoolean("auto_connect", b.autoConnect).putBoolean("auto_record", b.autoRecord)
-            .putBoolean("tp20_fast_ack", b.fastAck).apply()
+            .putBoolean("tp20_fast_ack", b.fastAck).putBoolean("keep_screen_on", b.keepScreenOn).apply()
     }
 }
 
