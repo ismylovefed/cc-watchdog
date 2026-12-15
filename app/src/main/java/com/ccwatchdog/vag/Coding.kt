@@ -65,7 +65,7 @@ class BcmCodingReader(private val proto: AdapterProtocol, private val log: Excha
         val r = Tp20GroupReader(proto, log).readBcmDidAt(Tp20GroupReader.BCM_TP20, RlsCoding.DID).getOrElse { return Result.failure(it) }
         val part = parsePart(r.f187)
         val c = r.coding ?: return Result.failure(IllegalStateException("датчик дождя (0612): нет ответа"))
-        return parseDidResponse(c, RlsCoding.DID).map { Result2(part, it) }
+        return parseDidResponse(c, RlsCoding.DID, r.diagnosticNote).map { Result2(part, it) }
     }
 
     companion object {
@@ -79,13 +79,14 @@ class BcmCodingReader(private val proto: AdapterProtocol, private val log: Excha
             f187?.takeIf { it.size > 3 && it[0] == 0x62 }?.drop(3)
                 ?.map { if (it in 0x20..0x7E) it.toChar() else ' ' }?.joinToString("")?.trim()?.ifEmpty { null }
 
-        internal fun parseDidResponse(c: IntArray, did: Int): Result<List<Int>> {
+        internal fun parseDidResponse(c: IntArray, did: Int, diagnosticNote: String? = null): Result<List<Int>> {
             val hi = did shr 8
             val lo = did and 0xFF
+            val suffix = diagnosticNote?.let { " ($it)" }.orEmpty()
             return when {
                 c.size > 3 && c[0] == 0x62 && c[1] == hi && c[2] == lo -> Result.success(c.drop(3))
-                c.firstOrNull() == 0x7F -> Result.failure(IllegalStateException("блок отказал — " + UdsClient.nrcText(c.getOrElse(2) { 0 })))
-                else -> Result.failure(IllegalStateException("неожиданный ответ " + c.joinToString(" ") { "%02X".format(it) }))
+                c.firstOrNull() == 0x7F -> Result.failure(IllegalStateException("блок отказал — " + UdsClient.nrcText(c.getOrElse(2) { 0 }) + suffix))
+                else -> Result.failure(IllegalStateException("неожиданный ответ " + c.joinToString(" ") { "%02X".format(it) } + suffix))
             }
         }
     }

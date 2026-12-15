@@ -209,4 +209,46 @@ class BcmCodingReaderTest {
         val out = BcmCodingWriter(dropping, ExchangeLog(clock = { 0L })).write(RlsCoding.DID, listOf(0x02, 0x28, 0xDD), listOf(0x02, 0x28, 0xC9))
         assertTrue(out is Tp20GroupReader.WriteOutcome.UnknownAfterWrite)
     }
+
+    @Test fun readRlsRetriesWithExtendedSessionOnRefusal() = runTest {
+        var sessionExtended = false
+        val bcm = FakeTp20Ecu(Tp20GroupReader.BCM_TP20) { req ->
+            when (req) {
+                Tp20GroupReader.READ_F187 -> part
+                Tp20GroupReader.EXTENDED_SESSION -> {
+                    sessionExtended = true
+                    listOf(0x50, 0x03)
+                }
+                listOf(0x22, 0x06, 0x12) -> if (sessionExtended) listOf(0x62, 0x06, 0x12, 0x02, 0x28, 0xDD) else listOf(0x7F, 0x22, 0x31)
+                else -> listOf(0x7F, req[0], 0x11)
+            }
+        }
+        val r = BcmCodingReader(bcm, ExchangeLog(clock = { 0L })).readRls().getOrThrow()
+        assertEquals(listOf(0x02, 0x28, 0xDD), r.bytes)
+        assertEquals(
+            listOf(
+                Tp20GroupReader.READ_F187,
+                listOf(0x22, 0x06, 0x12),
+                Tp20GroupReader.EXTENDED_SESSION,
+                listOf(0x22, 0x06, 0x12),
+            ),
+            bcm.kwp,
+        )
+        assertTrue(bcm.kwp.none { it.first() == 0x2E })
+    }
+
+    @Test fun readRlsReportsNeighborWiperLinOnPersistentRefusal() = runTest {
+        val bcm = FakeTp20Ecu(Tp20GroupReader.BCM_TP20) { req ->
+            when (req) {
+                Tp20GroupReader.READ_F187 -> part
+                Tp20GroupReader.EXTENDED_SESSION -> listOf(0x50, 0x03)
+                listOf(0x22, 0x06, 0x12) -> listOf(0x7F, 0x22, 0x31)
+                listOf(0x22, 0x06, 0x41) -> listOf(0x62, 0x06, 0x41) + "3C8955119F ".map { it.code }
+                else -> listOf(0x7F, req[0], 0x11)
+            }
+        }
+        val e = BcmCodingReader(bcm, ExchangeLog(clock = { 0L })).readRls().exceptionOrNull()!!
+        assertTrue(e.message!!.contains("LIN 0641: 3C8955119F"))
+        assertTrue(bcm.kwp.none { it.first() == 0x2E })
+    }
 }

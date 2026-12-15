@@ -69,7 +69,7 @@ class Tp20GroupReader(
     }
 
     /** Кодирование центральной электроники: номер детали (22 F187) и кодирование (22 0600) — ответы как пришли. */
-    class CodingRead(val f187: IntArray?, val coding: IntArray?)
+    class CodingRead(val f187: IntArray?, val coding: IntArray?, val diagnosticNote: String? = null)
 
     /**
      * Чтение кодирования блока по TP2.0 (согласие владельца 18.11.2026 00:28: центральная электроника,
@@ -85,10 +85,16 @@ class Tp20GroupReader(
 
     /** Идёт перебор DID ([probeDidsAt]): разрешены чтения 22 xxxx в его диапазоне. */
     private var didProbe: IntRange? = null
+    /** Разрешена расширенная сессия `10 03` при повторном чтении DID после отказа (без права записи). */
+    private var allowExtendedSession = false
     /** Разрешённые для записи команды в рамках [writeBcmDidAt] (10 03 и 2E <did>). */
     private var activeWriteDid: Int? = null
 
-    /** Чтение номера детали (22 F187) и одного DID блока (22 xxxx) у центральной электроники (TP2.0 20). Только чтение. */
+    /**
+     * Чтение номера детали (22 F187) и одного DID блока (22 xxxx) у центральной электроники (TP2.0 20). Только чтение.
+     * Если DID (например, подблок RLS 0612) отвечает 7F 22 xx, один раз пробует расширенную сессию `10 03` и повторяет
+     * чтение; при повторном отказе на 0612 читает соседний LIN-подблок 0641 для диагностики.
+     */
     suspend fun readBcmDidAt(address: Int, did: Int): Result<CodingRead> {
         require(address in CODING_READ_TP20) { "чтение DID по адресу %02X не разрешено".format(address) }
         require(did in READABLE_BCM_DIDS) { "DID %04X не в списке чтения".format(did) }
@@ -96,10 +102,61 @@ class Tp20GroupReader(
             s.didProbe = did..did
             try {
                 s.keepAlive()
-                CodingRead(s.request(READ_F187), s.request(listOf(0x22, did shr 8, did and 0xFF)))
+                val f187 = s.request(READ_F187)
+                val value = s.readBcmDidWithSessionRetry(did)
+                val diag = if (did == 0x0612 && value?.firstOrNull() == 0x7F) s.probeWiperLinSubunit() else null
+                CodingRead(f187, value, diag)
             } finally {
                 s.didProbe = null
             }
+        }
+    }
+
+    /**
+     * Чтение DID [did]: при отказе `7F 22 xx` у подблока (кроме 0600) один раз переводит канал в `10 03`
+     * (без Security Access) и повторяет `22 <did>`.
+     */
+    private suspend fun readBcmDidWithSessionRetry(did: Int): IntArray? {
+        val cmd = listOf(0x22, did shr 8, did and 0xFF)
+        val first = request(cmd)
+        if (first == null || first.firstOrNull() != 0x7F || did == 0x0600) return first
+        val nrc = first.getOrElse(2) { 0 }
+        reopenIfNeeded("10 03")?.let {
+            log.info("BCM 20: перед 10 03 для %04X канал не переоткрылся ($it)".format(did))
+            return first
+        }
+        allowExtendedSession = true
+        val ext = try {
+            request(EXTENDED_SESSION)
+        } finally {
+            allowExtendedSession = false
+        }
+        val extHex = ext?.joinToString(" ") { "%02X".format(it) } ?: "нет ответа"
+        log.info("BCM 20: отказ %04X (NRC %02X), сессия 10 03 → $extHex".format(did, nrc))
+        if (ext?.firstOrNull() != 0x50) return first
+        reopenIfNeeded("повтор %04X".format(did))?.let { return first }
+        val retried = request(cmd)
+        log.info("BCM 20: повтор %04X после 10 03 → %s".format(did, retried?.joinToString(" ") { "%02X".format(it) } ?: "нет ответа"))
+        return retried ?: first
+    }
+
+    /** Диагностика при отказе RLS 0612: проверяет соседний LIN-подблок моторчика дворников (0641), только чтение. */
+    private suspend fun probeWiperLinSubunit(): String? {
+        val prev = didProbe
+        didProbe = WIPER_SUBUNIT_DID..WIPER_SUBUNIT_DID
+        return try {
+            reopenIfNeeded("0641")?.let { return null }
+            val r = request(listOf(0x22, WIPER_SUBUNIT_DID shr 8, WIPER_SUBUNIT_DID and 0xFF))
+            val summary = when {
+                r == null -> "нет ответа"
+                r.size > 3 && r[0] == 0x62 -> r.drop(3).map { if (it in 0x20..0x7E) it.toChar() else ' ' }.joinToString("").trim()
+                r.firstOrNull() == 0x7F -> "отказ %02X".format(r.getOrElse(2) { 0 })
+                else -> r.joinToString(" ") { "%02X".format(it) }
+            }
+            log.info("BCM 20: соседний LIN-подблок 0641 → $summary")
+            "LIN 0641: $summary"
+        } finally {
+            didProbe = prev
         }
     }
 
@@ -148,8 +205,7 @@ class Tp20GroupReader(
                 if (partNumber != expectedPart) {
                     return@openSession WriteOutcome.Refused("номер детали $partNumber, а не $expectedPart — другой блок, запись отменена")
                 }
-                val readCmd = listOf(0x22, did shr 8, did and 0xFF)
-                val beforeMsg = s.request(readCmd)
+                val beforeMsg = s.readBcmDidWithSessionRetry(did)
                     ?: return@openSession WriteOutcome.Refused("не удалось прочитать текущее значение %04X перед записью".format(did))
                 if (beforeMsg.firstOrNull() == 0x7F) {
                     return@openSession WriteOutcome.Refused("чтение %04X: ".format(did) + UdsClient.nrcText(beforeMsg.getOrElse(2) { 0 }))
@@ -188,7 +244,7 @@ class Tp20GroupReader(
                     return@openSession WriteOutcome.UnknownAfterWrite("неожиданный ответ на 2E: " + wr.joinToString(" ") { "%02X".format(it) })
                 }
 
-                val afterMsg = s.request(readCmd)
+                val afterMsg = s.request(listOf(0x22, did shr 8, did and 0xFF))
                 val after = afterMsg?.takeIf { it.size > 3 && it[0] == 0x62 }?.drop(3)
                 WriteOutcome.Done(partNumber, data, after)
             } finally {
@@ -558,6 +614,9 @@ class Tp20GroupReader(
         return kwp.size == 3 && kwp[0] == 0x22 && ((kwp[1] shl 8) or kwp[2]) in r
     }
 
+    private fun isExtendedSession(kwp: List<Int>): Boolean =
+        allowExtendedSession && kwp == EXTENDED_SESSION
+
     private fun isCodingWrite(kwp: List<Int>): Boolean {
         val did = activeWriteDid ?: return false
         return kwp == EXTENDED_SESSION ||
@@ -565,7 +624,7 @@ class Tp20GroupReader(
     }
 
     private suspend fun request(kwp: List<Int>): IntArray? {
-        check(allowed(kwp) || isProbeRead(kwp) || isCodingWrite(kwp)) { "запрос не разрешён: $kwp" }
+        check(allowed(kwp) || isProbeRead(kwp) || isExtendedSession(kwp) || isCodingWrite(kwp)) { "запрос не разрешён: $kwp" }
         lostFrame = false
         val stream = listOf((kwp.size shr 8) and 0xFF, kwp.size and 0xFF) + kwp
         val chunks = stream.chunked(7)
@@ -603,7 +662,7 @@ class Tp20GroupReader(
         // Быстрый блок: группа двигателя — 26 байт = подтверждение + 4 кадра; дальше — выученное число.
         // Длина ответа на чтение ошибок заранее неизвестна — ждём с запасом.
         val first = when {
-            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == READ_F187 || kwp == READ_F197 || kwp == READ_CODING || isProbeRead(kwp) || isCodingWrite(kwp) -> BURST
+            !fast || kwp in DTC_REQUESTS || kwp == IDENTIFY || kwp == READ_F187 || kwp == READ_F197 || kwp == READ_CODING || isProbeRead(kwp) || isExtendedSession(kwp) || isCodingWrite(kwp) -> BURST
             else -> expected[kwp] ?: if (kwp[0] == 0x21) 5 else 2
         }
         var resp = tx(frame, first)
@@ -877,6 +936,7 @@ class Tp20GroupReader(
 
         /** DID центральной электроники для чтения по одному: основное кодирование и подблок RLS (0612). */
         val READABLE_BCM_DIDS = setOf(0x0600, 0x0612)
+        private const val WIPER_SUBUNIT_DID = 0x0641
 
         /** Разрешённая запись по TP2.0 (этап 6): только BCM 20 и только проверенные DID (0600, 0612). */
         val CODING_WRITE_TP20 = setOf(BCM_TP20)
