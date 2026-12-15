@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class VinDecoderTest {
-    /** VIN владельца — из группы 81 двигателя (24.10.2026). */
+    /** Тестовый VIN для проверки разбора 2013 Passat CC (Эмден). */
     @Test fun decodesOwnersPassatCc() {
         val i = VinDecoder.decode("WVWZZZ3CZDE000001")!!
         assertEquals("Volkswagen", i.make)
