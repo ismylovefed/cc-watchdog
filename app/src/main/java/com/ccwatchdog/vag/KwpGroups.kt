@@ -178,6 +178,10 @@ object KwpGroups {
     fun clutchReserve(reads: Map<Int, GroupRead>): Pair<Double?, Double?> =
         diff(reads, 97, 2, 96, 3) to diff(reads, 117, 2, 116, 3)
 
+    /** Температура масла коробки (группа 11.1) с учётом калибровки холодных пусков ([DsgOilCalibration]). */
+    fun dsgOil(reads: Map<Int, GroupRead>): Double? =
+        field(reads, 11, 1)?.let { DsgOilCalibration.value(it) ?: it.number }
+
     /** Зазор по SSP 94: K1 = 95.1 − 97.1, K2 = 115.1 − 117.1 (норма > 2 мм). */
     fun clutchGap(reads: Map<Int, GroupRead>): Pair<Double?, Double?> =
         diff(reads, 95, 1, 97, 1) to diff(reads, 115, 1, 117, 1)

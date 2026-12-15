@@ -34,6 +34,7 @@ import com.ccwatchdog.logging.ReportExporter
 import com.ccwatchdog.presentation.components.Panel
 import com.ccwatchdog.presentation.theme.GaugeFont
 import com.ccwatchdog.presentation.theme.LocalStatusColors
+import com.ccwatchdog.vag.DsgOilCalibration
 import com.ccwatchdog.vag.GroupRead
 import com.ccwatchdog.vag.KwpGroups
 
@@ -223,7 +224,7 @@ fun ClutchCard(ready: Boolean, vm: GroupsViewModel = viewModel()) {
         ui.error?.takeIf { ui.resultsAddress == 0x02 }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = c.error) }
 
         if (fresh) {
-            val oil = KwpGroups.field(ui.results, 11, 1)?.number
+            val oil = KwpGroups.dsgOil(ui.results)
             val selector = KwpGroups.field(ui.results, 22, 1)?.display?.trim()
             val gear = KwpGroups.field(ui.results, 22, 2)?.display?.trim()
             if (oil != null || selector != null) {
@@ -232,6 +233,13 @@ fun ClutchCard(ready: Boolean, vm: GroupsViewModel = viewModel()) {
                     BoxValue("Селектор", selector?.ifEmpty { "—" } ?: "—", Modifier.weight(1f))
                     BoxValue("Передача", gear?.ifEmpty { "—" } ?: "—", Modifier.weight(1f))
                 }
+            }
+            if (oil != null && DsgOilCalibration.current.kind != DsgOilCalibration.Kind.TABLE) {
+                Text(
+                    "Масло коробки: ${DsgOilCalibration.current.text} (не сверено с ВАСЕЙ).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             val temps = (1..4).mapNotNull { KwpGroups.field(ui.results, 26, it)?.number }
             if (temps.isNotEmpty()) {

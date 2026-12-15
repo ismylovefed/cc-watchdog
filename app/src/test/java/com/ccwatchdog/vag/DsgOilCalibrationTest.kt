@@ -87,6 +87,10 @@ class DsgOilCalibrationTest {
             // Другие поля 9F (группа 26) — по таблице.
             DsgOilCalibration.current = DsgOilCalibration.fit(listOf(DsgOilCalibration.SEED))
             assertEquals(-23.6, TpPids.value(TpPids.pid(26, 1), GroupField(0x9F, 0x14, 0x7F))!!, 1e-9)
+            // Карточка DSG («Проверить коробку», KwpGroups.dsgOil) использует ту же калибровку, что и «Приборы».
+            DsgOilCalibration.current = DsgOilCalibration.fit(listOf(DsgOilCalibration.SEED))
+            val reads = mapOf(11 to GroupRead.Ok(11, listOf(GroupField(0x9F, 0xD4, 0x7E))))
+            assertEquals(-6.9, KwpGroups.dsgOil(reads)!!, 1e-9)
         } finally {
             DsgOilCalibration.current = saved
         }
