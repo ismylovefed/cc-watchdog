@@ -150,6 +150,9 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
                             _ui.value = _ui.value.copy(progress = "группа $g (${i + 1} из ${list.size})")
                             val read = s.read(g)
                             learnVehicle(u.address, read)
+                            if (u.address == 0x02 && g == 11) {
+                                wa.dsgOilCollector.onGroup11((read as? GroupRead.Ok)?.fields?.firstOrNull())
+                            }
                             _ui.value = _ui.value.copy(results = _ui.value.results + (g to read))
                         }
                     }
@@ -196,6 +199,9 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
                             for (g in list) {
                                 val read = s.read(g)
                                 learnVehicle(u.address, read)
+                                if (u.address == 0x02 && g == 11) {
+                                    wa.dsgOilCollector.onGroup11((read as? GroupRead.Ok)?.fields?.firstOrNull())
+                                }
                                 val t = System.currentTimeMillis() - start
                                 rows += csvRow(t, read)
                                 _ui.value = _ui.value.copy(
@@ -320,7 +326,7 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
             u.error?.let { appendLine("Ошибка: $it") }
             u.trace.forEach { appendLine("· $it") }
             appendLine()
-            u.results.toSortedMap().forEach { (g, r) -> appendLine(lineFor(r)) }
+            u.results.toSortedMap().forEach { (_, r) -> appendLine(lineFor(r, u.resultsAddress ?: u.address)) }
             if (u.resultsAddress == 0x02) {
                 val (k1, k2) = KwpGroups.clutchReserve(u.results)
                 val (g1, g2) = KwpGroups.clutchGap(u.results)
@@ -335,8 +341,8 @@ class GroupsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
-        fun lineFor(r: GroupRead) = "%03d: ".format(r.group) + when (r) {
-            is GroupRead.Ok -> r.fields.joinToString(" | ") { "${it.display} [${it.raw}]" }
+        fun lineFor(r: GroupRead, address: Int = 0) = "%03d: ".format(r.group) + when (r) {
+            is GroupRead.Ok -> r.fields.mapIndexed { idx, f -> "${KwpGroups.fieldDisplay(address, r.group, idx + 1, f)} [${f.raw}]" }.joinToString(" | ")
             is GroupRead.Negative -> KwpGroups.negativeText(r.code)
             is GroupRead.Failed -> r.reason
         }

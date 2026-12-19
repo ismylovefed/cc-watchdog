@@ -370,7 +370,7 @@ private fun GroupRow(address: Int, r: GroupRead) {
                         val label = KwpGroups.LABELS[Triple(address, r.group, i + 1)]
                         Text("${i + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            (label?.let { "${it.first}: " } ?: "") + f.display + (label?.second?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""),
+                            (label?.let { "${it.first}: " } ?: "") + KwpGroups.fieldDisplay(address, r.group, i + 1, f) + (label?.second?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""),
                             style = MaterialTheme.typography.bodyLarge,
                             modifier = Modifier.weight(1f),
                         )

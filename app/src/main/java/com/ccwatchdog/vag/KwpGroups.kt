@@ -182,6 +182,14 @@ object KwpGroups {
     fun dsgOil(reads: Map<Int, GroupRead>): Double? =
         field(reads, 11, 1)?.let { DsgOilCalibration.value(it) ?: it.number }
 
+    /** Вывод поля в таблице групп и отчёте: для 02 · 011.1 применяет [DsgOilCalibration] (сырые байты остаются рядом). */
+    fun fieldDisplay(address: Int, group: Int, index: Int, f: GroupField): String =
+        if (address == 0x02 && group == 11 && index == 1) {
+            DsgOilCalibration.value(f)?.let { "%.1f".format(it) } ?: f.display
+        } else {
+            f.display
+        }
+
     /** Зазор по SSP 94: K1 = 95.1 − 97.1, K2 = 115.1 − 117.1 (норма > 2 мм). */
     fun clutchGap(reads: Map<Int, GroupRead>): Pair<Double?, Double?> =
         diff(reads, 95, 1, 97, 1) to diff(reads, 115, 1, 117, 1)

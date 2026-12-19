@@ -177,7 +177,7 @@ class WatchdogApp : Application() {
             initialCarId = vehicle.activeCarId.value,
         )
     }
-    val dsgOilCollector by lazy { com.ccwatchdog.data.DsgOilCollector(appScope, liveData, dsgOil) }
+    val dsgOilCollector by lazy { com.ccwatchdog.data.DsgOilCollector(appScope, liveData, dsgOil, exchangeLog) }
 
     val vehicle by lazy { com.ccwatchdog.data.VehicleStore(getSharedPreferences("vehicle", Context.MODE_PRIVATE)) }
 

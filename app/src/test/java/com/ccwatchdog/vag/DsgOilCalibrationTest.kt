@@ -87,10 +87,13 @@ class DsgOilCalibrationTest {
             // Другие поля 9F (группа 26) — по таблице.
             DsgOilCalibration.current = DsgOilCalibration.fit(listOf(DsgOilCalibration.SEED))
             assertEquals(-23.6, TpPids.value(TpPids.pid(26, 1), GroupField(0x9F, 0x14, 0x7F))!!, 1e-9)
-            // Карточка DSG («Проверить коробку», KwpGroups.dsgOil) использует ту же калибровку, что и «Приборы».
+            // Карточка DSG («Проверить коробку», KwpGroups.dsgOil) и таблица групп (fieldDisplay) используют ту же калибровку.
             DsgOilCalibration.current = DsgOilCalibration.fit(listOf(DsgOilCalibration.SEED))
             val reads = mapOf(11 to GroupRead.Ok(11, listOf(GroupField(0x9F, 0xD4, 0x7E))))
             assertEquals(-6.9, KwpGroups.dsgOil(reads)!!, 1e-9)
+            assertEquals("-6.9", KwpGroups.fieldDisplay(0x02, 11, 1, GroupField(0x9F, 0xD4, 0x7E)).replace(',', '.'))
+            // Поле 11.2 и другие блоки остаются сырыми по таблице.
+            assertEquals("-28.0", KwpGroups.fieldDisplay(0x02, 11, 2, GroupField(0x9F, 0xE8, 0x7E)).replace(',', '.'))
         } finally {
             DsgOilCalibration.current = saved
         }
@@ -117,5 +120,61 @@ class DsgOilCalibrationJsonTest {
         assertEquals(pts, DsgOilCalibration.fromJson(DsgOilCalibration.toJson(pts)))
         assertNull(DsgOilCalibration.fromJson("мусор"))
         assertNull(DsgOilCalibration.fromJson(null))
+    }
+
+    /** Холодный пуск при подключении: коллектор сам читает группу 11 у DSG (21 0B) и сохраняет точку; на тёплом моторе TP2.0 не трогает. */
+    @Test fun collectorAutoReadsGroup11OnColdStartOnly() = kotlinx.coroutines.test.runTest {
+        val saved = DsgOilCalibration.current
+        try {
+            val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<Application>()
+            val log = com.ccwatchdog.logging.ExchangeLog(clock = { 0L })
+            val store = com.ccwatchdog.data.DsgOilStore(
+                ctx.getSharedPreferences("dsg_auto_cold", android.content.Context.MODE_PRIVATE),
+                log,
+                isLegacyCar = { it == "CC" },
+                initialCarId = "CC",
+            )
+            val session = com.ccwatchdog.obd.AdapterSession(
+                backgroundScope,
+                transportFactory = { com.ccwatchdog.obd.fake.FakeTransport { com.ccwatchdog.obd.fake.FakeReply.Silent } },
+                log = log,
+            )
+            val engine = com.ccwatchdog.obd.protocol.LiveDataEngine(backgroundScope, session, log)
+            val collector = com.ccwatchdog.data.DsgOilCollector(backgroundScope, engine, store, log)
+
+            // 1) Тёплый мотор (ОЖ 70 °C = 0x6E, впуск 15 °C = 0x37) → канал TP2.0 к коробке не открывается.
+            val warmDsg = FakeTp20Ecu(0x02) { listOf(0x61, 11, 0x9F, 0x5E, 0x80) }
+            val warmProto = object : com.ccwatchdog.obd.elm.AdapterProtocol by warmDsg {
+                override suspend fun send(command: String, timeoutMs: Long, retries: Int): com.ccwatchdog.obd.elm.AdapterResponse = when (command) {
+                    "ATH1" -> com.ccwatchdog.obd.elm.AdapterResponse.Lines(listOf("OK"), "OK")
+                    "0105" -> com.ccwatchdog.obd.elm.AdapterResponse.Lines(listOf("7E8 03 41 05 6E"), "")
+                    "010F" -> com.ccwatchdog.obd.elm.AdapterResponse.Lines(listOf("7E8 03 41 0F 37"), "")
+                    else -> warmDsg.send(command, timeoutMs, retries)
+                }
+            }
+            collector.readStart(warmProto, now = 1_800_000_000_000L, carId = "CC")
+            assertTrue(warmDsg.kwp.isEmpty())
+            assertEquals(1, store.points.value.size)
+
+            // 2) Холодный пуск на морозе (ОЖ −9 °C = 0x1F, впуск −12 °C = 0x1C, 11.1 = 9F AC 7E → R = −340).
+            val coldDsg = FakeTp20Ecu(0x02) { req ->
+                if (req == listOf(0x21, 11)) listOf(0x61, 11, 0x9F, 0xAC, 0x7E) else listOf(0x7F, req[0], 0x11)
+            }
+            val coldProto = object : com.ccwatchdog.obd.elm.AdapterProtocol by coldDsg {
+                override suspend fun send(command: String, timeoutMs: Long, retries: Int): com.ccwatchdog.obd.elm.AdapterResponse = when (command) {
+                    "ATH1" -> com.ccwatchdog.obd.elm.AdapterResponse.Lines(listOf("OK"), "OK")
+                    "0105" -> com.ccwatchdog.obd.elm.AdapterResponse.Lines(listOf("7E8 03 41 05 1F"), "")
+                    "010F" -> com.ccwatchdog.obd.elm.AdapterResponse.Lines(listOf("7E8 03 41 0F 1C"), "")
+                    else -> coldDsg.send(command, timeoutMs, retries)
+                }
+            }
+            collector.readStart(coldProto, now = 1_800_100_000_000L, carId = "CC")
+            assertEquals(listOf(listOf(0x21, 11)), coldDsg.kwp)
+            assertEquals(2, store.points.value.size)
+            assertEquals(-340, store.points.value.last().raw)
+            assertEquals(-10.5, store.points.value.last().refC, 1e-9)
+        } finally {
+            DsgOilCalibration.current = saved
+        }
     }
 }

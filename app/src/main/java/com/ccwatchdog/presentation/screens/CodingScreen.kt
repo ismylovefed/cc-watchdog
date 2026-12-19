@@ -104,7 +104,7 @@ fun CodingScreen(vm: CodingViewModel = viewModel()) {
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = vm::readAll, enabled = !ui.busy && ready, modifier = Modifier.heightIn(min = 56.dp)) {
-                    Text(if (ui.busy) "Обмен с блоком…" else "Прочитать 08, 17, 09 и RLS")
+                    Text(if (ui.busy) "Обмен с блоком…" else "Прочитать 08, 17 и 09")
                 }
                 if (backups.isNotEmpty()) {
                     OutlinedButton(
@@ -135,15 +135,6 @@ fun CodingScreen(vm: CodingViewModel = viewModel()) {
         val rlsList = backups.filter { it.address == BcmCodingReader.RLS_STORAGE_ADDRESS }
         val bcmList = backups.filter { it.address == bcm }
         val partOk = ui.bcmPart == null || ui.bcmPart == BcmCodingReader.EXPECTED_PART
-
-        RlsPanel(
-            ready = ready && !ui.busy && partOk,
-            canRead = ready && !ui.busy,
-            current = rlsList.firstOrNull(),
-            baseline = rlsList.lastOrNull(),
-            onRead = vm::readRls,
-            onRequestWrite = { pending = it },
-        )
 
         BcmOptionsPanel(
             ready = ready && !ui.busy && partOk,
@@ -190,6 +181,15 @@ fun CodingScreen(vm: CodingViewModel = viewModel()) {
             }
         }
 
+        RlsPanel(
+            ready = ready && !ui.busy && partOk,
+            canRead = ready && !ui.busy,
+            current = rlsList.firstOrNull(),
+            baseline = rlsList.lastOrNull(),
+            onRead = vm::readRls,
+            onRequestWrite = { pending = it },
+        )
+
         BcmDidProbePanel(ready && !ui.busy)
         Spacer(Modifier.height(12.dp))
     }
@@ -220,23 +220,30 @@ private fun RlsPanel(
     val bytes = current?.bytes
     val rainNow = bytes?.let { RlsCoding.rainByte(it) }
     var targetRain by remember(bytes) { mutableIntStateOf(rainNow ?: 0xDD) }
+    var expanded by remember(bytes != null) { mutableStateOf(bytes != null) }
 
     Panel(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Датчик дождя и света (RLS · DID 0612)", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            StatusChip(if (bytes != null) "Не сверено" else "Не читалось", c.unverified)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Датчик дождя и света (RLS · DID 0612)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            StatusChip(if (bytes != null) "Не сверено" else "Блок не отдаёт", if (bytes != null) c.unverified else c.unsupported)
+            Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(
-            "Подблок датчика дождя в BCM (TP2.0 20). На Passat CC исходное значение 02 28 DD (дождь = DD = 221). " +
-                "Как влияет 3-й байт на чувствительность у 7N0, в документации не указано — проверяйте на стоянке с водой по шагам.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (bytes == null) {
-            OutlinedButton(onClick = onRead, enabled = canRead, modifier = Modifier.heightIn(min = 56.dp)) {
-                Text("Прочитать 0612")
-            }
-        } else {
+        if (expanded) {
+            Text(
+                "BCM 3AA937087R на этой машине не отдаёт DID 0612 (7F 22 31, в том числе после сессии 10 03). " +
+                    "Без чтения текущего значения запись заблокирована; чувствительность в движении регулируется кольцом на рычаге дворников.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (bytes == null) {
+                OutlinedButton(onClick = onRead, enabled = canRead, modifier = Modifier.heightIn(min = 56.dp)) {
+                    Text("Проверить 0612 вручную")
+                }
+            } else {
             Text(bytes.joinToString(" ") { "%02X".format(it) }, fontFamily = GaugeFont, style = MaterialTheme.typography.headlineSmall, color = c.live)
             Text(RlsCoding.describe(bytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (rainNow != null) {
@@ -308,6 +315,7 @@ private fun RlsPanel(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -334,7 +342,7 @@ private fun BcmOptionsPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (bytes == null) {
-            Text("Нажмите «Прочитать 08, 17, 09 и RLS» выше.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Нажмите «Прочитать 08, 17 и 09» выше.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             BcmVerifiedBits.ALL.forEachIndexed { i, opt ->
                 if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -549,7 +557,8 @@ internal fun codingReport(panels: List<Pair<Int, String>>, backups: List<CodingB
     return "ccwatchdog-coding-$stamp.txt" to buildString {
         appendLine("CC Watchdog ${BuildConfig.VERSION_NAME} — кодирование блоков (22 0600 / 0612)")
         appendLine("Время: ${fmt.format(Date(now))}")
-        val allPanels = panels + (BcmCodingReader.RLS_STORAGE_ADDRESS to "09 Подблок RLS (DID 0612)")
+        val hasRls = backups.any { it.address == BcmCodingReader.RLS_STORAGE_ADDRESS }
+        val allPanels = if (hasRls) panels + (BcmCodingReader.RLS_STORAGE_ADDRESS to "09 Подблок RLS (DID 0612)") else panels
         allPanels.forEach { (address, label) ->
             val list = backups.filter { it.address == address }
             appendLine()

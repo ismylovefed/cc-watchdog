@@ -32,7 +32,8 @@ object DsgOilCalibration {
     val TABLE = Formula(SLOPE_TABLE, 0.0, Kind.TABLE, 0)
 
     const val SLOPE_TABLE = 0.1
-    const val MAX_SPREAD = 3.0
+    /** За 30–40 с загрузки Teyes на морозе ОЖ в ГБЦ успевает подрасти на 3–4 °C относительно впуска/улицы. */
+    const val MAX_SPREAD = 4.5
     const val MAX_COLD = 35.0
     const val MIN_RANGE_FOR_FIT = 8.0
     /** Одна точка на стоянку: повторная в пределах этого времени (переподключение) не берётся. */
@@ -72,12 +73,18 @@ object DsgOilCalibration {
         return Formula(SLOPE_TABLE, median, Kind.OFFSET, points.size)
     }
 
+    /** Машина холодная после стоянки: ОЖ ниже [MAX_COLD] и сошлась со впуском/улицей в пределах [MAX_SPREAD]. */
+    fun isColdStart(coolant: Double?, intake: Double?, outside: Double?): Boolean {
+        coolant ?: return false
+        val temps = listOfNotNull(coolant, intake, outside)
+        return temps.size >= 2 && coolant < MAX_COLD && temps.max() - temps.min() <= MAX_SPREAD
+    }
+
     /** Точка холодного пуска; null — машина не простояла (температуры разошлись, ОЖ тёплая) или данных мало. */
     fun coldPoint(raw: Int?, coolant: Double?, intake: Double?, outside: Double?, at: Long, source: String): Point? {
         raw ?: return null
-        coolant ?: return null
+        if (!isColdStart(coolant, intake, outside)) return null
         val temps = listOfNotNull(coolant, intake, outside)
-        if (temps.size < 2 || coolant >= MAX_COLD || temps.max() - temps.min() > MAX_SPREAD) return null
         return Point(at, raw, (temps.average() * 10).roundToLong() / 10.0, source)
     }
 

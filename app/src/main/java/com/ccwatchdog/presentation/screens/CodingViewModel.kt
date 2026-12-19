@@ -78,19 +78,13 @@ class CodingViewModel(app: Application) : AndroidViewModel(app) {
                         wa.coding.add(CodingBackup(BcmCodingReader.VCDS_ADDRESS, System.currentTimeMillis(), r.bytes, carId, r.partNumber))
                     }
                     .onFailure { e -> errs += "09 Центральная электроника: ${e.message}" }
-                BcmCodingReader(proto, wa.exchangeLog).readRls()
-                    .onSuccess { r ->
-                        if (r.partNumber != null) part = r.partNumber
-                        wa.coding.add(CodingBackup(BcmCodingReader.RLS_STORAGE_ADDRESS, System.currentTimeMillis(), r.bytes, carId, r.partNumber))
-                    }
-                    .onFailure { e -> errs += "Датчик дождя (0612): ${e.message}" }
             }
             if (ok == null) errs += "нет связи с адаптером"
             _ui.value = _ui.value.copy(
                 busy = false,
                 bcmPart = part,
                 errors = errs,
-                message = if (errs.isEmpty()) "Кодирование 08, 17, 09 и подблок RLS (0612) прочитаны и сохранены в копию." else null,
+                message = if (errs.isEmpty()) "Кодирование 08, 17 и 09 прочитано и сохранено в копию." else null,
             )
         }
     }

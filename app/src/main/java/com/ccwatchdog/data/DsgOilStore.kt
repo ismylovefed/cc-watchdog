@@ -11,6 +11,9 @@ import com.ccwatchdog.obd.protocol.Pids
 import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.TpPids
 import com.ccwatchdog.vag.DsgOilCalibration
+import com.ccwatchdog.vag.GroupField
+import com.ccwatchdog.vag.GroupRead
+import com.ccwatchdog.vag.Tp20GroupReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +47,10 @@ class DsgOilStore(
         activeCarId = carId
         refreshActive()
     }
+
+    /** Можно ли взять новую точку стоянки в момент [at] для [carId] (с прошлой прошло ≥ [DsgOilCalibration.DEDUPE_MS]). */
+    fun canAccept(at: Long, carId: String = activeCarId): Boolean =
+        carId != VehicleStore.UNIDENTIFIED && DsgOilCalibration.accepts(pointsFor(carId), DsgOilCalibration.Point(at, 0, 0.0, ""))
 
     /** false — эта стоянка уже учтена или машина не опознана. */
     fun add(p: DsgOilCalibration.Point, carId: String = activeCarId): Boolean {
@@ -104,10 +111,19 @@ class DsgOilStore(
 }
 
 /**
- * Живой сбор точек: при каждом подключении — ОЖ и впуск по OBD (01 05, 01 0F; только чтение), затем первое
- * показание масла DSG 11.1 в течение [WINDOW_MS] — если машина простояла ([DsgOilCalibration.coldPoint]) — точка.
+ * Автоматический сбор точек калибровки масла DSG:
+ *  1) при каждом подключении читает ОЖ и впуск по OBD (01 05, 01 0F; только чтение);
+ *  2) если машина холодная после стоянки ([DsgOilCalibration.isColdStart]) и стоянка ещё не учтена — сразу сам читает
+ *     группу 11 блока 02 (TP2.0, `21 0B`, только чтение) и сохраняет точку без ручных действий владельца;
+ *  3) если коробка в момент пуска ещё не ответила — добирает первое показание 11.1 с приборов или «Проверить коробку»
+ *     в течение [WINDOW_MS].
  */
-class DsgOilCollector(private val scope: CoroutineScope, private val engine: LiveDataEngine, private val store: DsgOilStore) {
+class DsgOilCollector(
+    private val scope: CoroutineScope,
+    private val engine: LiveDataEngine,
+    private val store: DsgOilStore,
+    private val log: ExchangeLog? = null,
+) {
     private data class Start(val at: Long, val carId: String, val coolant: Double?, val intake: Double?)
 
     @Volatile private var start: Start? = null
@@ -115,12 +131,45 @@ class DsgOilCollector(private val scope: CoroutineScope, private val engine: Liv
 
     /** Вызывать сразу после опознания машины при подключении (внутри [LiveDataEngine.exclusive]). */
     suspend fun readStart(proto: AdapterProtocol, now: Long, carId: String = VehicleStore.LEGACY) {
-        if (carId == VehicleStore.UNIDENTIFIED) {
+        if (carId == VehicleStore.UNIDENTIFIED || !store.canAccept(now, carId)) {
             start = null
             return
         }
         proto.send("ATH1", 2000, 1)
-        start = Start(now, carId, obd(proto, 0x05), obd(proto, 0x0F))
+        val coolant = obd(proto, 0x05)
+        val intake = obd(proto, 0x0F)
+        val outside = engine.state.value.readings[ReadKey(CanPids.CAN_ECU, CanPids.OUTSIDE)]?.takeIf { it.isFresh(now) }?.value
+        if (!DsgOilCalibration.isColdStart(coolant, intake, outside)) {
+            start = null
+            return
+        }
+        // Машина холодная после стоянки — сразу сами снимаем 11.1 у DSG (только чтение 21 0B).
+        val exLog = log
+        if (exLog != null) {
+            val g11 = Tp20GroupReader(proto, exLog).session(0x02) { it.read(11) }.getOrNull()
+            val raw = (g11 as? GroupRead.Ok)?.fields?.firstOrNull()?.let(DsgOilCalibration::raw)
+            val point = DsgOilCalibration.coldPoint(raw, coolant, intake, outside, now, "холодный пуск (авто)")
+            if (point != null) {
+                store.add(point, carId)
+                start = null
+                return
+            }
+        }
+        start = Start(now, carId, coolant, intake)
+    }
+
+    /** Добор точки холодного пуска, если в первые [WINDOW_MS] прочитана группа 11 в «DSG» / «Группах измерений». */
+    fun onGroup11(field: GroupField?, at: Long = System.currentTimeMillis()) {
+        val s = start ?: return
+        if (at - s.at !in 0..WINDOW_MS) {
+            start = null
+            return
+        }
+        val raw = field?.let(DsgOilCalibration::raw) ?: return
+        start = null
+        val outside = engine.state.value.readings[ReadKey(CanPids.CAN_ECU, CanPids.OUTSIDE)]?.takeIf { it.isFresh(at) }?.value
+        DsgOilCalibration.coldPoint(raw, s.coolant, s.intake, outside, at, "холодный пуск, группы DSG")
+            ?.let { store.add(it, s.carId) }
     }
 
     fun start() {

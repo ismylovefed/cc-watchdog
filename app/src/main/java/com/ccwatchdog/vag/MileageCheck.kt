@@ -18,7 +18,7 @@ data class MileageRef(val km: Int, val source: String)
 
 data class MileageReport(
     val at: Long,
-    /** Щиток, DID 2203 × 10 км — с одометром не сверен. */
+    /** Щиток, DID 2203 × 10 км — сверен со щитком 3C8920880M на Passat CC. */
     val clusterKm: Int?,
     val clusterPart: String?,
     /** Одометр с шины CAN (65D), если она слушалась во время проверки. */
@@ -26,12 +26,12 @@ data class MileageReport(
     val marks: List<MileageMark>,
     val notes: List<String>,
 ) {
-    /** DID 2203 читали только на щитке этой машины; у другого там может лежать что угодно — с ним не сравниваем. */
+    /** DID 2203 сверен на щитке 3C8920880M этой машины; у другого щитка там может лежать что угодно — с ним не сравниваем. */
     val clusterKnown: Boolean get() = clusterPart == MileageCheck.CLUSTER_PART
 
     val clusterSource: String
         get() = "DID 2203, " + when {
-            clusterKnown -> "не сверен"
+            clusterKnown -> "сверен на ${MileageCheck.CLUSTER_PART}"
             clusterPart != null -> "другой щиток ($clusterPart) — может быть не пробег"
             else -> "щиток не опознан — может быть не пробег"
         }
@@ -40,7 +40,7 @@ data class MileageReport(
     fun reference(manual: Int?): MileageRef? = when {
         manual != null -> MileageRef(manual, "вписан вручную")
         canKm != null -> MileageRef(canKm, "шина CAN")
-        clusterKm != null && clusterKnown -> MileageRef(clusterKm, "ответ щитка, не сверен")
+        clusterKm != null && clusterKnown -> MileageRef(clusterKm, "ответ щитка ${MileageCheck.CLUSTER_PART}")
         else -> null
     }
 
