@@ -32,6 +32,42 @@ object Mode01Parser {
         EcuFrame(ecu, pid, bytes.toIntArray())
     }
 
+    /**
+     * Разбор пакетного ответа SAE J1979 на запрос до 6 PID (`01 0C 0D 05 …`):
+     * собирает одиночные и многокадровые сообщения ISO-TP по каждому ЭБУ и режет поток `(PID + N байт)…`
+     * по известным длинам [pidBytes].
+     */
+    fun parseMulti(
+        lines: List<String>,
+        requestedPids: Set<Int>,
+        pidBytes: (Int) -> Int? = { Pids.all[it]?.bytes },
+    ): List<EcuFrame> {
+        val out = mutableListOf<EcuFrame>()
+        for ((ecuKey, payloads) in IsoTp.assemble(lines)) {
+            val ecu = ecuKey.takeIf { it != "?" }
+            for (p in payloads) {
+                if (p.isEmpty() || p[0] != 0x41) continue
+                var i = 1
+                while (i < p.size) {
+                    val pid = p[i]
+                    val len = pidBytes(pid) ?: break
+                    if (i + 1 + len > p.size) break
+                    if (pid in requestedPids) {
+                        out += EcuFrame(ecu, pid, p.sliceArray(i + 1 until i + 1 + len))
+                    }
+                    i += 1 + len
+                }
+            }
+        }
+        return out
+    }
+
+    /** Ожидаемое число CAN-кадров ISO-TP для ответа `41 (PID + data)…` одного ЭБУ (для суффикса ELM). */
+    fun expectedCanFrames(pids: List<Int>, pidBytes: (Int) -> Int? = { Pids.all[it]?.bytes }): Int {
+        val payload = 1 + pids.sumOf { 1 + (pidBytes(it) ?: 1) }
+        return if (payload <= 7) 1 else 1 + (payload - 6 + 6) / 7
+    }
+
     /** Битовая маска 4 байт ответа на 01 [base] → номера поддерживаемых PID (base+1 … base+0x20). */
     fun supported(base: Int, data: IntArray): Set<Int> {
         val out = mutableSetOf<Int>()

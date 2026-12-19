@@ -35,4 +35,14 @@ class GattSelectorTest {
         val s = GattServiceInfo(u("fff0"), listOf(GattCharInfo(u("fff1"), PROP_NOTIFY)))
         assertNull(GattSelector.choose(listOf(s)))
     }
+
+    @Test fun prefersWriteWithoutResponseAndComputesMtuChunk() {
+        org.junit.Assert.assertTrue(GattSelector.preferNoResponse(PROP_WRITE or PROP_WRITE_NO_RESPONSE))
+        org.junit.Assert.assertTrue(GattSelector.preferNoResponse(PROP_WRITE_NO_RESPONSE))
+        org.junit.Assert.assertFalse(GattSelector.preferNoResponse(PROP_WRITE))
+        assertEquals(244, GattSelector.chunkForMtu(247, true))
+        assertEquals(182, GattSelector.chunkForMtu(185, true))
+        assertEquals(20, GattSelector.chunkForMtu(23, true))
+        assertEquals(20, GattSelector.chunkForMtu(247, false))
+    }
 }

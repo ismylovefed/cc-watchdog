@@ -44,10 +44,12 @@ class BleGattTransport(
     @Volatile private var gatt: BluetoothGatt? = null
     @Volatile private var writeChar: BluetoothGattCharacteristic? = null
     @Volatile private var writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+    @Volatile private var chunkSize = GattSelector.DEFAULT_CHUNK
 
     @Volatile private var linkUp: CompletableDeferred<Int>? = null
     @Volatile private var servicesDone: CompletableDeferred<Int>? = null
     @Volatile private var descriptorDone: CompletableDeferred<Int>? = null
+    @Volatile private var mtuDone: CompletableDeferred<Pair<Int, Int>>? = null
     @Volatile private var writeDone: CompletableDeferred<Int>? = null
 
     private val callback = object : BluetoothGattCallback() {
@@ -64,6 +66,8 @@ class BleGattTransport(
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) { servicesDone?.complete(status) }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) { descriptorDone?.complete(status) }
+
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) { mtuDone?.complete(mtu to status) }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) { writeDone?.complete(status) }
 
@@ -99,6 +103,10 @@ class BleGattTransport(
             onInfo("BLE: соединение установлено, поиск сервисов")
 
             val g = gatt ?: throw IOException("BLE: нет GATT")
+            chunkSize = GattSelector.DEFAULT_CHUNK
+            // Минимальный интервал соединения BLE (7,5–15 мс вместо 30–50 мс BALANCED) — ускоряет каждый запрос/ответ.
+            val prioOk = runCatching { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }.getOrDefault(false)
+            onInfo("BLE: высокий приоритет соединения = $prioOk")
             servicesDone = CompletableDeferred()
             if (!g.discoverServices()) throw IOException("BLE: discoverServices не запущен")
             val sd = withTimeoutOrNull(10_000) { servicesDone!!.await() } ?: throw IOException("BLE: тайм-аут поиска сервисов")
@@ -114,10 +122,11 @@ class BleGattTransport(
             val service = g.getService(UUID.fromString(choice.service))
             val notify = service.getCharacteristic(UUID.fromString(choice.notify))
             val write = service.getCharacteristic(UUID.fromString(choice.write))
-            writeType = if (write.properties and GattSelector.PROP_WRITE != 0) BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            writeType = if (GattSelector.preferNoResponse(write.properties)) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
             writeChar = write
             enableNotifications(g, notify)
+            negotiateMtu(g)
 
             _state.value = TransportState.Connected(device)
         } catch (e: Exception) {
@@ -157,11 +166,21 @@ class BleGattTransport(
         if (st != BluetoothGatt.GATT_SUCCESS) throw IOException("BLE: ошибка включения уведомлений (status $st)")
     }
 
+    private suspend fun negotiateMtu(g: BluetoothGatt) {
+        val done = CompletableDeferred<Pair<Int, Int>>().also { mtuDone = it }
+        val started = runCatching { g.requestMtu(GattSelector.PREFERRED_MTU) }.getOrDefault(false)
+        if (!started) return
+        val res = withTimeoutOrNull(1_500) { runCatching { done.await() }.getOrNull() } ?: return
+        chunkSize = GattSelector.chunkForMtu(res.first, res.second == BluetoothGatt.GATT_SUCCESS)
+        onInfo("BLE: MTU ${res.first} (status ${res.second}), пакет $chunkSize байт")
+    }
+
     override suspend fun write(bytes: ByteArray) = withContext(Dispatchers.IO) {
         val g = gatt ?: throw IOException("нет соединения")
         val c = writeChar ?: throw IOException("нет соединения")
-        for (start in bytes.indices step CHUNK) {
-            val part = bytes.copyOfRange(start, minOf(start + CHUNK, bytes.size))
+        val chunk = chunkSize
+        for (start in bytes.indices step chunk) {
+            val part = bytes.copyOfRange(start, minOf(start + chunk, bytes.size))
             // Предыдущая запись могла остаться в стеке GATT (её ожидание отменили при смене экрана): пока она не
             // завершена, новая не запустится — ждём, иначе все команды возврата адаптера пропадают за 20 мс
             // (журнал 07.11.2026 23:40:53: «запись не запущена» ×13, адаптер остался в TP2.0, приборы без данных).
@@ -208,6 +227,7 @@ class BleGattTransport(
         val e = IOException("BLE: соединение разорвано")
         servicesDone?.completeExceptionally(e)
         descriptorDone?.completeExceptionally(e)
+        mtuDone?.completeExceptionally(e)
         writeDone?.completeExceptionally(e)
     }
 
@@ -221,7 +241,6 @@ class BleGattTransport(
         ContextCompat.checkSelfPermission(context, android.Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
     companion object {
-        private const val CHUNK = 20
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     }
 }

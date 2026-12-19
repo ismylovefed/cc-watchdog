@@ -36,8 +36,16 @@ class GroupLiveSource(
                         // Атмосферное давление для избыточного наддува — один раз перед каналом (OBD 0133, только чтение).
                         if (t.keys.any { it.pid == TpPids.pid(115, TpPids.BOOST_GAUGE) }) ambient = readAmbient(proto)
                         Tp20GroupReader(proto, log).session(TpPids.address(ecu)) { s ->
+                            val schedule = com.ccwatchdog.obd.protocol.PollPriority.Schedule(
+                                groups.map { com.ccwatchdog.obd.protocol.PollPriority.tierOfGroup(ecu, it) },
+                            )
                             while (coroutineContext.isActive) {
-                                for (g in groups) GroupPublisher.publish(engine, ecu, t.keys, s.read(g), ambient, clock())
+                                val due = schedule.nextDue(clock())
+                                for (g in groups) {
+                                    if (com.ccwatchdog.obd.protocol.PollPriority.tierOfGroup(ecu, g) in due) {
+                                        GroupPublisher.publish(engine, ecu, t.keys, s.read(g), ambient, clock())
+                                    }
+                                }
                             }
                         }
                     }

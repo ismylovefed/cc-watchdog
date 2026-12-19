@@ -23,6 +23,17 @@ object GattSelector {
     const val PROP_NOTIFY = 0x10
     const val PROP_INDICATE = 0x20
 
+    const val DEFAULT_CHUNK = 20
+    const val MAX_CHUNK = 244
+    const val PREFERRED_MTU = 247
+
+    /** Для BLE-UART предпочтительна запись без ATT-ответа (меньше задержка на один интервал BLE); поток регулируется prompt '>' адаптера. */
+    fun preferNoResponse(properties: Int): Boolean = properties and PROP_WRITE_NO_RESPONSE != 0
+
+    /** Полезный размер ATT-пакета записи/уведомления по согласованному MTU (3 байта — заголовок ATT). */
+    fun chunkForMtu(mtu: Int, success: Boolean): Int =
+        if (success && mtu > 23) (mtu - 3).coerceIn(DEFAULT_CHUNK, MAX_CHUNK) else DEFAULT_CHUNK
+
     /** Распространённые сервисы BLE-UART у OBD-адаптеров. Порядок = приоритет. */
     val PREFERRED_SERVICES = listOf(
         "0000fff0-0000-1000-8000-00805f9b34fb",

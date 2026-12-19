@@ -188,4 +188,34 @@ class LiveDataEngineTest {
         assertNull(LiveDataEngine.requestId("18DAF110"))
         assertNull(LiveDataEngine.requestId("?"))
     }
+
+    @Test fun multiPidBatchReadsSeveralPidsInOneRequest() = runTest {
+        val sc = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val log = ExchangeLog(clock = { 0L })
+        var h = "7DF"
+        val tr = FakeTransport { cmdIn ->
+            if (cmdIn.startsWith("ATSH")) {
+                h = cmdIn.removePrefix("ATSH")
+                reply("OK\r\r>")
+            } else when (cmdIn) {
+                "ATH1" -> reply("OK\r\r>")
+                "0100", "01001" -> reply("7E8 06 41 00 BE 1F A8 13\r\r>")
+                "0120" -> reply("7E8 06 41 20 80 00 00 00\r\r>")
+                "010C0D1" -> if (h == "7E0") reply("7E8 06 41 0C 1A F8 0D 28 55\r\r>") else reply("NO DATA\r\r>")
+                else -> healthyElm(cmdIn)
+            }
+        }
+        val session = AdapterSession(sc, { tr }, log, clock = { 0L }, autoReconnect = { false })
+        val engine = LiveDataEngine(sc, session, log, PollProfile.FAST, clock = { testScheduler.currentTime })
+        engine.setTarget(one("7E8", 0x0C, 0x0D))
+        engine.start()
+        session.connect(device)
+        advanceTimeBy(1_500)
+        assertEquals(1726.0, engine.state.value.readings.getValue(ReadKey("7E8", 0x0C)).value!!, 1e-9)
+        assertEquals(40.0, engine.state.value.readings.getValue(ReadKey("7E8", 0x0D)).value!!, 1e-9)
+        assertTrue(tr.written.contains("010C0D1"))
+        assertFalse(tr.written.contains("010C1"))
+        assertFalse(tr.written.contains("010D1"))
+        sc.cancel()
+    }
 }

@@ -4,6 +4,8 @@ import android.content.SharedPreferences
 import com.ccwatchdog.obd.protocol.CanPids
 import com.ccwatchdog.obd.protocol.ClusterPids
 import com.ccwatchdog.obd.protocol.Pids
+import com.ccwatchdog.obd.protocol.PollPriority
+import com.ccwatchdog.obd.protocol.PollPriority.Tier
 import com.ccwatchdog.obd.protocol.PollTarget
 import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.TpPids
@@ -60,21 +62,43 @@ data class DashPage(val id: String, val title: String, val ecu: String?, val gau
     }
 
     /**
-     * Примерно, раз во сколько секунд обновляется прибор на экране с группами TP2.0; без групп — null.
-     * Группа ~0,33 с (записи 24–26.10.2026), PID/DID ~0,1 с, вход в канал и выход для OBD или щитка — 4 команды по ~0,09 с,
-     * второй блок TP2.0 — открытие и закрытие каналов по очереди (~2 с на блок).
+     * Примерно, раз во сколько секунд обновляется быстрый прибор на экране с группами TP2.0; без групп — null.
+     * С учётом приоритетов ([com.ccwatchdog.obd.protocol.PollPriority]): быстрые группы (откаты 20, наддув 115, передача 22)
+     * идут на каждом шаге (~0,33 с), средние (N75 114) — через шаг, медленные (пропуски 14, масло/сцепления 11/26,
+     * температуры OBD/щитка) — раз в 6 шагов (~4 с). Если на экране только медленные датчики — без пропуска.
      */
     fun cycleSeconds(): Double? {
         val tp = gauges.filter { it.ecu in TpPids.ECUS }
         if (tp.isEmpty()) return null
-        val groups = tp.mapNotNull { TpPids.group(it.pid) }.distinct().size
-        val obd = gauges.count { it.ecu !in TpPids.ECUS && it.ecu != CanPids.CAN_ECU && it.ecu != ClusterPids.ECU }
-        val dids = gauges.count { it.ecu == ClusterPids.ECU }
         val blocks = tp.map { it.ecu }.distinct().size
-        return groups * 0.33 +
-            (if (obd > 0) 0.4 + obd * 0.1 else 0.0) +
-            (if (dids > 0) 0.4 + dids * 0.1 else 0.0) +
-            (if (blocks > 1) blocks * 2.0 else 0.0)
+        if (blocks > 1) {
+            val groups = tp.mapNotNull { TpPids.group(it.pid) }.distinct().size
+            val obd = gauges.count { it.ecu !in TpPids.ECUS && it.ecu != CanPids.CAN_ECU && it.ecu != ClusterPids.ECU }
+            val dids = gauges.count { it.ecu == ClusterPids.ECU }
+            return groups * 0.33 + (if (obd > 0) 0.4 + obd * 0.1 else 0.0) + (if (dids > 0) 0.4 + dids * 0.1 else 0.0) + blocks * 2.0
+        }
+        val ecu = tp.first().ecu
+        val groups = tp.mapNotNull { TpPids.group(it.pid) }.distinct()
+        val obdKeys = gauges.filter { it.ecu !in TpPids.ECUS && it.ecu != CanPids.CAN_ECU && it.ecu != ClusterPids.ECU }
+            .map { ReadKey(it.ecu, it.pid) }
+        val didCount = gauges.count { it.ecu == ClusterPids.ECU }
+        val allTiers = groups.map { PollPriority.tierOfGroup(ecu, it) } + obdKeys.map(PollPriority::tierOfKey) + List(didCount) { Tier.SLOW }
+        val hasFaster = allTiers.any { it != Tier.SLOW }
+        val slowWeight = if (hasFaster) 1.0 / PollPriority.MAX_SLOW_SKIP_TICKS else 1.0
+        val medWeight = if (allTiers.any { it == Tier.FAST }) 0.5 else 1.0
+        val groupSec = groups.sumOf { g ->
+            0.33 * when (PollPriority.tierOfGroup(ecu, g)) {
+                Tier.FAST -> 1.0
+                Tier.MEDIUM -> medWeight
+                Tier.SLOW -> slowWeight
+            }
+        }
+        val fastObd = obdKeys.count { PollPriority.tierOfKey(it) != Tier.SLOW }
+        val slowObd = obdKeys.size - fastObd
+        val obdSec = (if (fastObd > 0) 0.4 + fastObd * 0.1 else 0.0) +
+            (if (slowObd > 0) (if (fastObd > 0) slowObd * 0.1 else 0.4 + slowObd * 0.1) * slowWeight else 0.0)
+        val didSec = if (didCount > 0) (0.4 + didCount * 0.1) * slowWeight else 0.0
+        return groupSec + obdSec + didSec
     }
 }
 

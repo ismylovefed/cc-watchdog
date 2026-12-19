@@ -25,7 +25,7 @@ import kotlinx.coroutines.sync.withLock
 enum class PollProfile(val title: String, val pauseMs: Long) {
     GENTLE("Щадящий", 500),
     NORMAL("Обычный", 150),
-    FAST("Быстрый", 0),
+    FAST("Быстрый", 15),
 }
 
 /** Результат последнего запроса PID. «Нет ответа», «ошибка» и 0 — разные вещи. */
@@ -58,8 +58,14 @@ data class Reading(
          * переоткрытии (владелец 07–08.11.2026). Старше 5 с — по-прежнему устаревшие.
          */
         const val STALE_GROUP_MS = 5_000L
+        /** Инертные датчики (температуры, уровень топлива, счётчики) при приоритетном опросе читаются раз в ~3,5 с. */
+        const val STALE_SLOW_MS = 8_000L
 
-        fun staleMs(pid: Int) = if (TpPids.group(pid) != null) STALE_GROUP_MS else STALE_MS
+        fun staleMs(pid: Int) = when {
+            PollPriority.isSlowPid(pid) -> STALE_SLOW_MS
+            TpPids.group(pid) != null -> STALE_GROUP_MS
+            else -> STALE_MS
+        }
     }
 }
 
@@ -100,7 +106,7 @@ class LiveDataEngine(
     private val scope: CoroutineScope,
     private val session: AdapterSession,
     private val log: ExchangeLog,
-    initialProfile: PollProfile = PollProfile.GENTLE,
+    initialProfile: PollProfile = PollProfile.FAST,
     private val clock: () -> Long = System::currentTimeMillis,
     private val onProfileChanged: (PollProfile) -> Unit = {},
 ) {
@@ -121,6 +127,8 @@ class LiveDataEngine(
     private val bus = Mutex()
     private var header: String? = null
     private var countSuffixOk: Boolean? = null
+    private val multiPidOk = mutableMapOf<String, Boolean>()
+    private val multiPidNoSuffix = mutableSetOf<String>()
 
     fun start() {
         scope.launch {
@@ -178,6 +186,8 @@ class LiveDataEngine(
     private suspend fun run(proto: AdapterProtocol) {
         header = null
         countSuffixOk = null
+        multiPidOk.clear()
+        multiPidNoSuffix.clear()
         _state.update { LiveState(discovery = Discovery(running = true)) }
         val discovery = bus.withLock { discover(proto) }
         _state.update { it.copy(discovery = discovery) }
@@ -217,17 +227,39 @@ class LiveDataEngine(
 
     private suspend fun poll(proto: AdapterProtocol) {
         _state.update { it.copy(polling = true) }
+        var scheduledKeys: Set<ReadKey>? = null
+        var schedule: PollPriority.Schedule? = null
         while (true) {
             val d = _state.value.discovery
             val t = _target.value ?: PollTarget(d.primaryEcu, d.supported.filter { it in Pids.DEFAULT_SELECTION }.map { ReadKey(d.primaryEcu!!, it) }.toSet())
             // Опрашиваются только поддерживаемые блоком PID с известной формулой.
-            val keys = t.keys.filter { it.pid in Pids.all && it.pid in d.supported(it.ecu) }
-            val pids = keys.map { it.pid }.distinct().sorted()
-            if (pids.isEmpty()) {
+            val allKeys = t.keys.filter { it.pid in Pids.all && it.pid in d.supported(it.ecu) }
+            if (allKeys.isEmpty()) {
                 delay(500)
                 continue
             }
-            val physical = t.ecu?.takeIf { requestId(it) != null && keys.all { k -> k.ecu == t.ecu } }
+            val keySet = allKeys.toSet()
+            if (keySet != scheduledKeys) {
+                scheduledKeys = keySet
+                schedule = PollPriority.Schedule(allKeys.map(PollPriority::tierOfKey))
+            }
+            val dueTiers = schedule!!.nextDue(clock())
+            val keys = allKeys.filter { PollPriority.tierOfKey(it) in dueTiers }
+            val pids = keys.map { it.pid }.distinct().sorted()
+            val physical = t.ecu?.takeIf { requestId(it) != null && allKeys.all { k -> k.ecu == t.ecu } }
+
+            if (physical != null && pids.size >= 2 && multiPidOk[physical] != false) {
+                val handled = pollMultiPid(proto, physical, pids, keys)
+                if (handled == null) {
+                    _state.update { it.copy(polling = false) }
+                    return
+                }
+                if (handled) {
+                    delay(_profile.value.pauseMs)
+                    continue
+                }
+            }
+
             for (pid in pids) {
                 val alive = bus.withLock {
                     val target = physical?.let { requestId(it) } ?: FUNCTIONAL
@@ -246,6 +278,77 @@ class LiveDataEngine(
             }
             delay(_profile.value.pauseMs)
         }
+    }
+
+    /**
+     * Пакетный опрос до [MAX_MULTI_PIDS] PID одним запросом SAE J1979 (`01 0C 0D …`).
+     * Возвращает: true — пакеты опрошены и записаны; false — ЭБУ не поддерживает мульти-PID (нужен откат на одиночные);
+     * null — связь оборвалась.
+     */
+    private suspend fun pollMultiPid(
+        proto: AdapterProtocol,
+        physical: String,
+        pids: List<Int>,
+        keys: List<ReadKey>,
+    ): Boolean? {
+        val chunks = pids.chunked(MAX_MULTI_PIDS)
+        for ((index, batch) in chunks.withIndex()) {
+            val res = bus.withLock {
+                val target = requestId(physical) ?: return@withLock false
+                if (!setHeader(proto, target)) return@withLock true
+                if (batch.size == 1) {
+                    val pid = batch[0]
+                    val suffix = if (countSuffix(proto)) "1" else ""
+                    _state.update { it.copy(addressing = "$physical напрямую (пакет)") }
+                    val r = proto.send("01%02X".format(pid) + suffix, 1500, 0)
+                    if (r is AdapterResponse.Disconnected) return@withLock null
+                    record(pid, r, keys.filter { it.pid == pid })
+                    return@withLock true
+                }
+                val baseCmd = "01" + batch.joinToString("") { "%02X".format(it) }
+                val wantSuffix = physical !in multiPidNoSuffix && countSuffix(proto)
+                val suffix = if (wantSuffix) "%X".format(Mode01Parser.expectedCanFrames(batch).coerceIn(1, 15)) else ""
+                val known = multiPidOk[physical] == true
+                _state.update { it.copy(addressing = if (known) "$physical напрямую (пакет)" else "$physical напрямую") }
+
+                var r = proto.send(baseCmd + suffix, 1500, 0)
+                if (r is AdapterResponse.Disconnected) return@withLock null
+                var frames = (r as? AdapterResponse.Lines)?.let { Mode01Parser.parseMulti(it.lines, batch.toSet()) }.orEmpty()
+
+                if (!known) {
+                    if (frames.map { it.pid }.distinct().size < 2 && suffix.isNotEmpty()) {
+                        val r2 = proto.send(baseCmd, 1500, 0)
+                        if (r2 is AdapterResponse.Disconnected) return@withLock null
+                        val f2 = (r2 as? AdapterResponse.Lines)?.let { Mode01Parser.parseMulti(it.lines, batch.toSet()) }.orEmpty()
+                        if (f2.map { it.pid }.distinct().size >= 2) {
+                            multiPidNoSuffix += physical
+                            r = r2
+                            frames = f2
+                        }
+                    }
+                    return@withLock if (frames.map { it.pid }.distinct().size >= 2) {
+                        multiPidOk[physical] = true
+                        log.info("пакетный опрос OBD ($physical, до $MAX_MULTI_PIDS PID за запрос) поддерживается")
+                        _state.update { it.copy(addressing = "$physical напрямую (пакет)") }
+                        recordMulti(batch, r, frames, keys)
+                        true
+                    } else {
+                        multiPidOk[physical] = false
+                        log.info("пакетный опрос OBD ($physical) не поддерживается — опрос по одному")
+                        false
+                    }
+                }
+                if (r is AdapterResponse.Error && index == 0) {
+                    multiPidOk[physical] = false
+                    return@withLock false
+                }
+                recordMulti(batch, r, frames, keys)
+                true
+            }
+            if (res == null) return null
+            if (!res) return false
+        }
+        return true
     }
 
     /** Ставит заголовок запроса, если он ещё не такой. false — адаптер не принял. */
@@ -308,6 +411,40 @@ class LiveDataEngine(
         emitted.forEach { _samples.tryEmit(it) }
     }
 
+    private fun recordMulti(batch: List<Int>, r: AdapterResponse, frames: List<EcuFrame>, keys: List<ReadKey>) {
+        val now = clock()
+        val emitted = mutableListOf<Reading>()
+        _state.update { st ->
+            val readings = st.readings.toMutableMap()
+            val history = st.history.toMutableMap()
+            val rawText = (r as? AdapterResponse.Lines)?.lines?.joinToString(" | ")
+            for (pid in batch) {
+                val def = Pids.all.getValue(pid)
+                for (key in keys.filter { it.pid == pid }) {
+                    val prev = readings[key]
+                    val next = when (r) {
+                        is AdapterResponse.Lines -> {
+                            val f = frames.firstOrNull { it.pid == pid && it.ecu == key.ecu }
+                                ?: frames.firstOrNull { it.pid == pid && it.ecu == null }
+                            val v = f?.let { Pids.decode(def, it.data) }
+                            if (v != null) Reading(pid, v, now, ReadingStatus.OK, now, rawText, key.ecu)
+                            else failed(prev, pid, key.ecu, ReadingStatus.NO_DATA, now, r.raw)
+                        }
+                        AdapterResponse.NoData -> failed(prev, pid, key.ecu, ReadingStatus.NO_DATA, now, null)
+                        is AdapterResponse.Timeout -> failed(prev, pid, key.ecu, ReadingStatus.TIMEOUT, now, r.partial)
+                        is AdapterResponse.Error -> failed(prev, pid, key.ecu, ReadingStatus.ERROR, now, r.raw)
+                        is AdapterResponse.Disconnected -> failed(prev, pid, key.ecu, ReadingStatus.ERROR, now, null)
+                    }
+                    readings[key] = next
+                    history[key] = (history[key].orEmpty() + ChartPoint(now, if (next.status == ReadingStatus.OK) next.value else null)).takeLast(HISTORY)
+                    emitted += next
+                }
+            }
+            st.copy(readings = readings, history = history)
+        }
+        emitted.forEach { _samples.tryEmit(it) }
+    }
+
     /**
      * Значение из внешнего пассивного источника (шина CAN): попадает в приборы, историю и запись,
      * как обычное измерение. Опрос OBD при этом не затрагивается.
@@ -336,6 +473,7 @@ class LiveDataEngine(
 
     companion object {
         const val FUNCTIONAL = "7DF"
+        const val MAX_MULTI_PIDS = 6
         private const val HISTORY = 120
 
         /** 7E8…7EF → 7E0…7E7 (ISO 15765-4, 11 бит). Для других ID физическая адресация не используется. */

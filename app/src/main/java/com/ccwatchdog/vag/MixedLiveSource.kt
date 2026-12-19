@@ -66,6 +66,10 @@ class MixedLiveSource(
         if (tpEcus.isEmpty()) return clusterAndObd(proto, obd, dids)
         for (ecu in tpEcus) {
             val groups = t.keys.filter { it.ecu == ecu }.mapNotNull { TpPids.group(it.pid) }.distinct().sorted()
+            val allTiers = groups.map { com.ccwatchdog.obd.protocol.PollPriority.tierOfGroup(ecu, it) } +
+                obd.map(com.ccwatchdog.obd.protocol.PollPriority::tierOfKey) +
+                dids.map(com.ccwatchdog.obd.protocol.PollPriority::tierOfKey)
+            val schedule = com.ccwatchdog.obd.protocol.PollPriority.Schedule(allTiers)
             var ambient: Double? = null
             val r = Tp20GroupReader(proto, log).session(TpPids.address(ecu)) { s ->
                 // Атмосферное давление для избыточного наддува — один раз, сырым OBD-кадром внутри канала.
@@ -73,15 +77,22 @@ class MixedLiveSource(
                     ambient = s.aside(0x7E0, 0x7E8) { p -> (RawCan.obd(p, 0x33) as? AdapterResponse.Lines)?.let { Mode01Parser.parse(it.lines, 0x33).firstOrNull()?.data?.firstOrNull()?.times(10.0) } }
                 }
                 do {
-                    for (g in groups) GroupPublisher.publish(engine, ecu, t.keys, s.read(g), ambient, clock())
-                    obd.groupBy { it.ecu }.forEach { (ecuId, keys) ->
+                    val due = schedule.nextDue(clock())
+                    for (g in groups) {
+                        if (com.ccwatchdog.obd.protocol.PollPriority.tierOfGroup(ecu, g) in due) {
+                            GroupPublisher.publish(engine, ecu, t.keys, s.read(g), ambient, clock())
+                        }
+                    }
+                    val dueObd = obd.filter { com.ccwatchdog.obd.protocol.PollPriority.tierOfKey(it) in due }
+                    dueObd.groupBy { it.ecu }.forEach { (ecuId, keys) ->
                         val req = LiveDataEngine.requestId(ecuId)?.toInt(16) ?: return@forEach
                         s.aside(req, ecuId.toInt(16)) { p -> for (k in keys) engine.recordObd(k.pid, RawCan.obd(p, k.pid), listOf(k)) }
                     }
-                    if (dids.isNotEmpty()) {
+                    val dueDids = dids.filter { com.ccwatchdog.obd.protocol.PollPriority.tierOfKey(it) in due }
+                    if (dueDids.isNotEmpty()) {
                         val m = VagModules.ALL.first { it.address == 0x17 }
                         s.aside(m.udsRequest, m.udsResponse) { p ->
-                            for (k in dids) {
+                            for (k in dueDids) {
                                 val def = ClusterPids.BY_PID.getValue(k.pid)
                                 RawCan.uds22(p, def.did!!)?.takeIf { it.isNotEmpty() }?.let { d -> engine.external(k, def.decode(d), clock(), d.joinToString(" ") { "%02X".format(it) }) }
                             }

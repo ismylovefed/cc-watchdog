@@ -97,4 +97,54 @@ class MixedLiveSourceTest {
         assertTrue(job.isCancelled)
         assertEquals(82.0, engine.state.value.readings.getValue(ReadKey("7E8", 0x05)).value!!, 0.01)
     }
+
+    @Test fun fastKnockAndBoostGroupsSkipSlowTemperaturesBetweenRefreshes() = runTest {
+        val sc = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val log = ExchangeLog(clock = { 0L })
+        val session = AdapterSession(sc, { FakeTransport(responder = { reply("OK\r\r>") }) }, log, clock = { 0L })
+        var now = 1_000L
+        val engine = LiveDataEngine(sc, session, log, clock = { now })
+        var knockReads = 0
+        var obdCoolantReads = 0
+        val ecu = FakeTp20Ecu(
+            0x01,
+            obd = { c ->
+                if (c == "0105") {
+                    obdCoolantReads++
+                    lines("7E8 03 41 05 80")
+                } else null
+            },
+            answer = { req ->
+                when (req) {
+                    listOf(0x21, 20) -> {
+                        knockReads++
+                        now += 600L
+                        if (knockReads >= 5) throw CancellationException("достаточно циклов")
+                        listOf(0x61, 20, 0x22, 0x4B, 0x7C, 0x22, 0x4B, 0x80, 0x22, 0x4B, 0x80, 0x22, 0x4B, 0x80)
+                    }
+                    listOf(0x21, 115) -> listOf(0x61, 115, 0x01, 0xC8, 0x28, 0x21, 0x85, 0x12, 0x12, 0xFA, 0xC8, 0x12, 0xFA, 0xC6)
+                    listOf(0x21, 114) -> listOf(0x61, 114, 0x21, 0xFF, 0x10, 0x21, 0xFF, 0x10, 0x21, 0xFF, 0x10, 0x21, 0xFF, 0x80)
+                    listOf(0x21, 14) -> listOf(0x61, 14, 0x01, 0xC8, 0x13, 0x21, 0x85, 0x13, 0x36, 0x00, 0x00)
+                    else -> listOf(0x7F, req[0], 0x12)
+                }
+            },
+        )
+        val page = com.ccwatchdog.data.DashboardStore.threeScreens()[0]
+        val src = MixedLiveSource(sc, engine, log, clock = { now })
+        val job = launch { src.cycle(ecu, page.target()) }
+        testScheduler.advanceUntilIdle()
+        assertTrue(job.isCancelled)
+
+        val st = engine.state.value
+        // На первом проходе прочитаны все плитки, включая медленные ОЖ, масло щитка и пропуски.
+        assertEquals(-3.0, st.readings.getValue(ReadKey(TpPids.ENGINE, TpPids.pid(20, 1))).value!!, 0.01)
+        assertEquals(88.0, st.readings.getValue(ReadKey("7E8", 0x05)).value!!, 0.01)
+        assertEquals(95.0, st.readings.getValue(ReadKey(ClusterPids.ECU, ClusterPids.OIL)).value!!, 0.01)
+        assertEquals(0.0, st.readings.getValue(ReadKey(TpPids.ENGINE, TpPids.pid(14, 3))).value!!, 0.01)
+
+        // За 4 полных быстрых шага (< 4 с) откаты и наддув прочитались на каждом шаге, а ОЖ/пропуски — только 1 раз.
+        assertEquals(1, obdCoolantReads)
+        assertEquals(1, ecu.kwp.count { it == listOf(0x21, 14) })
+        assertTrue(ecu.kwp.count { it == listOf(0x21, 115) } >= 4)
+    }
 }

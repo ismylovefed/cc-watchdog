@@ -66,7 +66,7 @@ fun GaugeTile(
     staleAfterMs: Long? = null,
 ) {
     val c = LocalStatusColors.current
-    val fresh = r?.let { it.isFresh(now, staleAfterMs ?: com.ccwatchdog.obd.protocol.Reading.staleMs(it.pid)) } == true
+    val fresh = r?.let { it.isFresh(now, maxOf(staleAfterMs ?: 0L, Reading.staleMs(it.pid))) } == true
     val range = Pids.RANGES[def.pid]
     val effective = if (range == null && (style == GaugeStyle.BAR || style == GaugeStyle.DIAL)) GaugeStyle.NUMBER else style
     val relief = when {

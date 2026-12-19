@@ -106,8 +106,9 @@ class DashboardStoreTest {
 
     @Test fun cycleEstimateGrowsWithSources() {
         val (engine, gearbox, other) = DashboardStore.threeScreens()
-        assertEquals(2.32, engine.cycleSeconds()!!, 0.01) // 4 группы (+014 пропуски) + ОЖ + масло
-        assertEquals(0.99, gearbox.cycleSeconds()!!, 0.01) // 3 группы
+        // С приоритетами: быстрые группы (20, 115) каждый шаг, 114 через шаг, 14 + ОЖ + масло раз в 6 шагов.
+        assertEquals(1.05, engine.cycleSeconds()!!, 0.01)
+        assertEquals(0.44, gearbox.cycleSeconds()!!, 0.01) // 22 каждый шаг, 11 и 26 раз в 6 шагов
         assertNull(other.cycleSeconds())
         val twoBlocks = DashPage("p", "p", null, listOf(e(115, 4), g(TpPids.GEARBOX, TpPids.pid(11, 1))))
         assertTrue(twoBlocks.cycleSeconds()!! > 4.0)

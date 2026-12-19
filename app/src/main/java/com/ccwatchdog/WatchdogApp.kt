@@ -155,7 +155,7 @@ class WatchdogApp : Application() {
 
     val liveData by lazy {
         val prefs = getSharedPreferences("live", Context.MODE_PRIVATE)
-        val profile = runCatching { PollProfile.valueOf(prefs.getString("profile", "") ?: "") }.getOrDefault(PollProfile.GENTLE)
+        val profile = runCatching { PollProfile.valueOf(prefs.getString("profile", "") ?: "") }.getOrDefault(PollProfile.FAST)
         LiveDataEngine(appScope, session, exchangeLog, profile) { p -> prefs.edit().putString("profile", p.name).apply() }
     }
 
