@@ -52,7 +52,7 @@ private const val KEY_HISTORY = "history"
 
 /** Наборы групп: подписи — по источникам из docs/research (для CDAB/0AM не сверены). */
 val PRESETS: Map<Int, List<Pair<String, String>>> = mapOf(
-    0x01 to listOf("Разгон" to "3, 20, 115", "Основные" to "1, 3, 14, 20, 115", "Все 1–127" to "1-127"),
+    0x01 to listOf("Разгон" to "3, 20, 115", "Основные" to "1, 3, 14, 20, 115", "Заслонки (142 → 15, 16)" to "15, 16", "Все 1–127" to "1-127"),
     0x02 to listOf("Сцепления" to CLUTCH_GROUPS, "Масло и передача" to "11, 22", "Условия ошибок (235–254)" to "235-254", "Все 1–127" to "1-127"),
 )
 

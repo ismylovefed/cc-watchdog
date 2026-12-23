@@ -2,7 +2,7 @@ package com.ccwatchdog.data
 
 import com.ccwatchdog.obd.AdapterSession
 import com.ccwatchdog.obd.Phase
-import com.ccwatchdog.obd.protocol.CanPids
+import com.ccwatchdog.obd.protocol.ClusterPids
 import com.ccwatchdog.obd.protocol.LiveDataEngine
 import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.TpPids
@@ -128,43 +128,44 @@ class DemoDrive(
 
         private fun ease(x: Double): Double { val k = x.coerceIn(0.0, 1.0); return 1 - (1 - k) * (1 - k) }
 
-        /** Все демо-значения одного мгновения: шина CAN, OBD двигателя, группы TP2.0 двигателя и коробки. */
+        private fun selectorChar(code: Int): Char = when (code) {
+            8 -> 'P'
+            7 -> 'R'
+            6 -> 'N'
+            5 -> 'D'
+            12 -> 'S'
+            13 -> 'L'
+            else -> ' '
+        }
+
+        /** Все демо-значения одного мгновения: OBD двигателя, масло щитка, группы TP2.0 двигателя и коробки. */
         fun values(s: Sample, odo: Double, fuel: Double, at: Long): List<Pair<ReadKey, Double>> = buildList {
-        fun put(ecu: String, pid: Int, v: Double) { add(ReadKey(ecu, pid) to v) }
-        val can = CanPids.CAN_ECU
-        put(can, CanPids.RPM, s.rpm)
-        put(can, CanPids.SPEED, s.speed)
-        put(can, CanPids.SELECTOR, s.selector.toDouble())
-        put(can, CanPids.BRAKE, if (s.brake) 1.0 else 0.0)
-        put(can, CanPids.COOLANT, s.coolant)
-        put(can, CanPids.VOLTAGE, 14.1 + sin(at / 4000.0) * 0.08)
-        put(can, CanPids.OUTSIDE, 4.5)
-        put(can, CanPids.OIL, s.oil)
-        put(can, CanPids.BOOST, s.boostActual / 1000)
-        put(can, CanPids.FUEL, fuel)
-        put(can, CanPids.ODOMETER, odo)
-        put(can, CanPids.DOORS, 0.0)
-        put(can, CanPids.STEERING, sin(at / 3000.0) * 12)
-        val obd = "7E8"
-        put(obd, 0x0C, s.rpm)
-        put(obd, 0x0D, s.speed)
-        put(obd, 0x05, s.coolant)
-        put(obd, 0x04, s.load)
-        put(obd, 0x11, s.throttle)
-        put(obd, 0x0F, 18.0)
-        put(obd, 0x0E, s.timing)
-        put(obd, 0x0B, s.boostActual / 10)
-        put(obd, 0x10, s.rpm / 760 * 2.1 * (0.4 + s.load / 100))
-        put(obd, 0x42, 14.1)
-        val e = TpPids.ENGINE
-        put(e, TpPids.pid(115, 1), s.rpm)
-        put(e, TpPids.pid(115, 3), s.boostTarget)
-        put(e, TpPids.pid(115, 4), s.boostActual)
-        for (cyl in 1..4) put(e, TpPids.pid(20, cyl), if (cyl == 3) s.knock3 else 0.0)
-        val g = TpPids.GEARBOX
-        put(g, TpPids.pid(11, 1), s.dsgOil)
-        put(g, TpPids.pid(22, 1), CanPids.selectorText(s.selector.toDouble()).first().code.toDouble())
-        if (s.gear > 0) put(g, TpPids.pid(22, 2), ('0' + s.gear).code.toDouble())
+            fun put(ecu: String, pid: Int, v: Double) { add(ReadKey(ecu, pid) to v) }
+            val obd = "7E8"
+            put(obd, 0x0C, s.rpm)
+            put(obd, 0x0D, s.speed)
+            put(obd, 0x05, s.coolant)
+            put(obd, 0x04, s.load)
+            put(obd, 0x11, s.throttle)
+            put(obd, 0x0F, 18.0)
+            put(obd, 0x0E, s.timing)
+            put(obd, 0x0B, s.boostActual / 10)
+            put(obd, 0x10, s.rpm / 760 * 2.1 * (0.4 + s.load / 100))
+            put(obd, 0x42, 14.1 + sin(at / 4000.0) * 0.08)
+            put(obd, 0x46, 4.5)
+            put(obd, 0x33, 101.0)
+            put(obd, 0x2F, (fuel / 60.0 * 100.0).coerceIn(0.0, 100.0))
+            put(obd, 0x1F, ((at / 1000L) % 3600L).toDouble())
+            put(ClusterPids.ECU, ClusterPids.OIL, s.oil)
+            val e = TpPids.ENGINE
+            put(e, TpPids.pid(115, 1), s.rpm)
+            put(e, TpPids.pid(115, 3), s.boostTarget)
+            put(e, TpPids.pid(115, 4), s.boostActual)
+            for (cyl in 1..4) put(e, TpPids.pid(20, cyl), if (cyl == 3) s.knock3 else 0.0)
+            val g = TpPids.GEARBOX
+            put(g, TpPids.pid(11, 1), s.dsgOil)
+            put(g, TpPids.pid(22, 1), selectorChar(s.selector).code.toDouble())
+            if (s.gear > 0) put(g, TpPids.pid(22, 2), ('0' + s.gear).code.toDouble())
         }
     }
 }

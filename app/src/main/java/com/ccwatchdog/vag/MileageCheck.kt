@@ -21,8 +21,6 @@ data class MileageReport(
     /** Щиток, DID 2203 × 10 км — сверен со щитком 3C8920880M на Passat CC. */
     val clusterKm: Int?,
     val clusterPart: String?,
-    /** Одометр с шины CAN (65D), если она слушалась во время проверки. */
-    val canKm: Int?,
     val marks: List<MileageMark>,
     val notes: List<String>,
 ) {
@@ -36,10 +34,9 @@ data class MileageReport(
             else -> "щиток не опознан — может быть не пробег"
         }
 
-    /** Вписанное с щитка → шина CAN → DID знакомого щитка. null — сравнивать не с чем. */
+    /** Вписанное с щитка → DID знакомого щитка. null — сравнивать не с чем. */
     fun reference(manual: Int?): MileageRef? = when {
         manual != null -> MileageRef(manual, "вписан вручную")
-        canKm != null -> MileageRef(canKm, "шина CAN")
         clusterKm != null && clusterKnown -> MileageRef(clusterKm, "ответ щитка ${MileageCheck.CLUSTER_PART}")
         else -> null
     }
@@ -110,7 +107,6 @@ object MileageCheck {
         appendLine()
         appendLine("ЩИТОК")
         manual?.let { appendLine("- вписан вручную: ${format(it)} км") }
-        r.canKm?.let { appendLine("- шина CAN: ${format(it)} км") }
         appendLine("- ответ щитка: " + (r.clusterKm?.let { "${format(it)} км (${r.clusterSource})" } ?: "нет"))
         appendLine(ref?.let { "Сравниваем с: ${format(it.km)} км (${it.source})" } ?: "Сравнивать не с чем: впишите пробег со щитка")
         r.max?.let { m -> appendLine("Самая большая запись: ${format(m.km)} км (%02X · ${m.source})".format(m.address) + (ref?.let { ", ${delta(m.km, it)}" } ?: "")) }
@@ -138,11 +134,11 @@ class MileageCheckRunner(private val proto: AdapterProtocol, private val log: Ex
     /** Что было при открытии каналов — для отчёта. */
     val trace = mutableListOf<String>()
 
-    suspend fun run(canKm: Int?, progress: (String) -> Unit): MileageReport {
+    suspend fun run(progress: (String) -> Unit): MileageReport {
         progress("щиток…")
         val (km, part) = readCluster()
         val marks = MileageCheck.BLOCKS.flatMap { (address, title) -> readBlock(address, title, progress) }
-        return MileageReport(clock(), km, part, canKm, marks, notes.toList())
+        return MileageReport(clock(), km, part, marks, notes.toList())
     }
 
     private suspend fun readCluster(): Pair<Int?, String?> {

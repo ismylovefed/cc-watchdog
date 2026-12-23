@@ -170,10 +170,9 @@ private fun SessionDetailView(vm: HistoryViewModel, d: SessionDetail, onBack: ()
                 t.distanceKm?.let { km ->
                     InfoLine("Расстояние", "%.1f км (%s)".format(km, d.speedSource ?: "по скорости") + if (t.gapSeconds > 0) ", пропуски ${t.gapSeconds} с — может быть больше" else "")
                 }
-                t.odometerKm?.let { InfoLine("По пробегу с шины", "%.0f км (шаг 1 км)".format(it)) }
                 t.avgSpeedKmh?.let { InfoLine("Средняя скорость", "%.0f км/ч".format(it)) }
                 t.maxSpeedKmh?.let { InfoLine("Максимальная скорость", "%.0f км/ч".format(it)) }
-                if (t.distanceKm == null && t.odometerKm == null) InfoLine("Расстояние", "нет данных скорости в записи (поставьте скорость на экран «Приборы» или слушайте шину CAN)")
+                if (t.distanceKm == null) InfoLine("Расстояние", "нет данных скорости в записи (поставьте скорость на экран «Приборы»)")
             }
             d.pulls?.let { p ->
                 InfoLine("Разгоны (полный газ)", if (p.count > 0) "${p.count}" else "не было")

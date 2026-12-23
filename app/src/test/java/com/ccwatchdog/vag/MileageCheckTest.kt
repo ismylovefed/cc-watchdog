@@ -31,8 +31,8 @@ class MileageCheckTest {
         fun sampleMarks() = MileageCheck.marks(MileageCheck.ENGINE, reads(engine)) + MileageCheck.marks(MileageCheck.GEARBOX, reads(gearbox))
     }
 
-    private fun report(can: Int? = null, cluster: Int? = null, part: String? = MileageCheck.CLUSTER_PART, marks: List<MileageMark> = sampleMarks()) =
-        MileageReport(1L, cluster, part, can, marks, emptyList())
+    private fun report(cluster: Int? = null, part: String? = MileageCheck.CLUSTER_PART, marks: List<MileageMark> = sampleMarks()) =
+        MileageReport(1L, cluster, part, marks, emptyList())
 
     @Test fun findsMileageFieldsAndSkipsEmpty() {
         val r = report()
@@ -45,11 +45,10 @@ class MileageCheckTest {
         assertNull(MileageCheck.km(GroupField(0x36, 0x49, 0x34)))
     }
 
-    @Test fun referencePrefersManualThenBusThenCluster() {
-        val r = report(can = 187_363, cluster = 187_410)
+    @Test fun referencePrefersManualThenCluster() {
+        val r = report(cluster = 187_410)
         assertEquals(187_500, r.reference(187_500)!!.km)
-        assertEquals(187_363, r.reference(null)!!.km)
-        assertEquals(187_410, report(cluster = 187_410).reference(null)!!.km)
+        assertEquals(187_410, r.reference(null)!!.km)
         assertNull(report().reference(null))
     }
 
@@ -105,7 +104,7 @@ class MileageCheckTest {
 
     @Test fun runnerReadsClusterEngineGearboxOnlyWithReads() = runTest {
         val car = FakeCar(ecu(0x01, engine), ecu(0x02, gearbox))
-        val r = MileageCheckRunner(car, ExchangeLog(clock = { 0L }), clock = { 5L }).run(null) { }
+        val r = MileageCheckRunner(car, ExchangeLog(clock = { 0L }), clock = { 5L }).run { }
         assertEquals(188_220, r.clusterKm)
         assertEquals("3C8920880M", r.clusterPart)
         assertEquals(sampleMarks().toSet(), r.marks.toSet())
@@ -120,7 +119,7 @@ class MileageCheckTest {
     /** Другой щиток (Passat B7): под 2203 может лежать не пробег — без вписанного пробега ничего не сравниваем. */
     @Test fun unknownClusterIsNeverReference() = runTest {
         val car = FakeCar(ecu(0x01, engine), ecu(0x02, gearbox), odometer = "00 14", part = "3AA920870A ")
-        val r = MileageCheckRunner(car, ExchangeLog(clock = { 0L }), clock = { 5L }).run(null) { }
+        val r = MileageCheckRunner(car, ExchangeLog(clock = { 0L }), clock = { 5L }).run { }
         assertEquals(200, r.clusterKm)
         assertNull(r.reference(null))
         assertEquals(187_500, r.reference(187_500)!!.km)
@@ -133,7 +132,7 @@ class MileageCheckTest {
     /** Другой мотор (1.4): пробег в другой группе — находится перебором. */
     @Test fun runnerSearchesAllGroupsWhenKnownAreEmpty() = runTest {
         val car = FakeCar(ecu(0x01, mapOf(40 to hex("24 49 34 | 25 00 00"))), ecu(0x02, gearbox))
-        val r = MileageCheckRunner(car, ExchangeLog(clock = { 0L }), clock = { 5L }).run(null) { }
+        val r = MileageCheckRunner(car, ExchangeLog(clock = { 0L }), clock = { 5L }).run { }
         assertEquals(listOf(MileageRow(187_400, "040.1")), r.rows(MileageCheck.ENGINE))
         assertTrue(r.notes.toString(), r.notes.single().startsWith("Двигатель: в известных группах пробега нет"))
         assertTrue(car.engine.kwp.all { it[0] == 0x21 && it[1] in MileageCheck.ALL_GROUPS })

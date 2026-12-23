@@ -16,7 +16,7 @@ import kotlin.coroutines.coroutineContext
 /**
  * Приборы из групп TP2.0: пока на экране «Приборы» открыт экран блока [TpPids.ENGINE] / [TpPids.GEARBOX],
  * держит канал TP2.0 и по кругу читает нужные группы (только 21 xx). Значения идут в те же показания,
- * что OBD и шина CAN. Экран сменился — канал закрывается, адаптер возвращается к OBD.
+ * что и OBD. Экран сменился — канал закрывается, адаптер возвращается к OBD.
  */
 class GroupLiveSource(
     private val scope: CoroutineScope,
@@ -29,13 +29,18 @@ class GroupLiveSource(
             engine.target.map { t -> t?.takeIf { it.ecu in TpPids.ECUS } }.distinctUntilChanged().collectLatest { t ->
                 if (t == null) return@collectLatest
                 val ecu = t.ecu!!
+                val label = if (ecu == TpPids.GEARBOX) "коробка 02" else "двигатель 01"
                 val groups = t.keys.mapNotNull { TpPids.group(it.pid) }.distinct().sorted()
                 if (groups.isEmpty()) return@collectLatest
+                var lastErr: String? = null
                 while (coroutineContext.isActive) {
+                    val loggedGroups = mutableSetOf<Int>()
                     val res = engine.exclusive { proto ->
                         // Атмосферное давление для избыточного наддува — один раз перед каналом (OBD 0133, только чтение).
                         if (t.keys.any { it.pid == TpPids.pid(115, TpPids.BOOST_GAUGE) }) ambient = readAmbient(proto)
                         Tp20GroupReader(proto, log).session(TpPids.address(ecu)) { s ->
+                            lastErr = null
+                            engine.setSourceError(null)
                             val schedule = com.ccwatchdog.obd.protocol.PollPriority.Schedule(
                                 groups.map { com.ccwatchdog.obd.protocol.PollPriority.tierOfGroup(ecu, it) },
                             )
@@ -43,10 +48,21 @@ class GroupLiveSource(
                                 val due = schedule.nextDue(clock())
                                 for (g in groups) {
                                     if (com.ccwatchdog.obd.protocol.PollPriority.tierOfGroup(ecu, g) in due) {
-                                        GroupPublisher.publish(engine, ecu, t.keys, s.read(g), ambient, clock())
+                                        GroupPublisher.publish(engine, ecu, t.keys, s.read(g), ambient, clock(), log, loggedGroups)
                                     }
                                 }
                             }
+                        }
+                    }
+                    if (res != null && res.isFailure) {
+                        val err = res.exceptionOrNull()
+                        if (err !is Tp20GroupReader.Disconnected) {
+                            val msg = "TP2.0 ($label): ${err?.message ?: "канал не открылся"}"
+                            if (msg != lastErr) {
+                                lastErr = msg
+                                log.error(msg)
+                            }
+                            engine.setSourceError(msg)
                         }
                     }
                     // Нет связи или канал не открылся — подождать и попробовать снова, пока экран открыт.
@@ -69,15 +85,45 @@ class GroupLiveSource(
 
 /** Значения группы → показания движка (прямые поля и расчётные, например избыточный наддув по [ambient]). */
 internal object GroupPublisher {
-    fun publish(engine: LiveDataEngine, ecu: String, keys: Set<ReadKey>, r: GroupRead, ambient: Double?, now: Long) {
-        val ok = r as? GroupRead.Ok ?: return
+    fun publish(
+        engine: LiveDataEngine,
+        ecu: String,
+        keys: Set<ReadKey>,
+        r: GroupRead,
+        ambient: Double?,
+        now: Long,
+        log: ExchangeLog? = null,
+        loggedGroups: MutableSet<Int>? = null,
+    ) {
+        val addr = TpPids.address(ecu)
+        val ok = when (r) {
+            is GroupRead.Ok -> r
+            is GroupRead.Negative -> {
+                if (loggedGroups?.add(r.group) != false) {
+                    log?.info("TP2.0 %02X группа %03d: отказ %02X (%s)".format(addr, r.group, r.code, KwpGroups.negativeText(r.code)))
+                }
+                return
+            }
+            is GroupRead.Failed -> {
+                if (loggedGroups?.add(r.group) != false) {
+                    log?.info("TP2.0 %02X группа %03d: %s".format(addr, r.group, r.reason))
+                }
+                return
+            }
+        }
         keys.filter { it.ecu == ecu && TpPids.group(it.pid) == r.group }.forEach { k ->
             if (TpPids.isDerived(k.pid)) {
                 TpPids.derived(k.pid, ok.fields, ambient)?.let { engine.external(ReadKey(ecu, k.pid), it, now, "расчёт") }
                 return@forEach
             }
-            val f = ok.fields.getOrNull(TpPids.field(k.pid) - 1) ?: return@forEach
-            TpPids.value(k.pid, f)?.let { engine.external(ReadKey(ecu, k.pid), it, now, f.raw) }
+            val fieldIdx = TpPids.field(k.pid)
+            val f = ok.fields.getOrNull(fieldIdx - 1) ?: return@forEach
+            val v = TpPids.value(k.pid, f)
+            if (v != null) {
+                engine.external(ReadKey(ecu, k.pid), v, now, f.raw)
+            } else if (loggedGroups?.add(r.group) != false) {
+                log?.info("TP2.0 %02X группа %03d.%d: не разобрано [${f.raw}]".format(addr, r.group, fieldIdx))
+            }
         }
     }
 }

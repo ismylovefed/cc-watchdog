@@ -147,4 +147,50 @@ class MixedLiveSourceTest {
         assertEquals(1, ecu.kwp.count { it == listOf(0x21, 14) })
         assertTrue(ecu.kwp.count { it == listOf(0x21, 115) } >= 4)
     }
+
+    @Test fun retriesTp20AfterFallbackWindowAndClearsError() = runTest {
+        val sc = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+        val log = ExchangeLog(clock = { 0L })
+        val session = AdapterSession(sc, { FakeTransport(responder = { reply("OK\r\r>") }) }, log, clock = { 0L })
+        var now = 1_000L
+        val engine = LiveDataEngine(sc, session, log, clock = { now })
+        val keys = setOf(ReadKey(TpPids.ENGINE, TpPids.pid(115, 1)), ReadKey("7E8", 0x05))
+        val src = MixedLiveSource(sc, engine, log, clock = { now })
+
+        // 1) Первая попытка: TP2.0 молчит → выставляется sourceError, OBD опрашивается не дольше FALLBACK_MS.
+        var obdReads = 0
+        val noTp20 = object : com.ccwatchdog.obd.elm.AdapterProtocol {
+            override suspend fun initialize(onStep: (com.ccwatchdog.obd.elm.InitStep) -> Unit) =
+                com.ccwatchdog.obd.elm.InitReport(emptyList(), true, null, null, true, null, true)
+            override suspend fun sendNoWait(command: String, timeoutMs: Long) = AdapterResponse.NoData
+            override suspend fun send(command: String, timeoutMs: Long, retries: Int): AdapterResponse {
+                if (command.startsWith("AT")) return lines("OK")
+                if (command.startsWith("0105")) {
+                    obdReads++
+                    now += MixedLiveSource.FALLBACK_MS + 100L
+                    return lines("7E8 03 41 05 7A")
+                }
+                return AdapterResponse.NoData
+            }
+        }
+        val first = src.cycle(noTp20, PollTarget(null, keys))
+        assertTrue(first.isSuccess)
+        assertEquals(1, obdReads)
+        assertTrue(engine.state.value.sourceError?.startsWith("TP2.0 (двигатель 01):") == true)
+
+        // 2) Следующая попытка: TP2.0 снова доступен → ошибка сбрасывается.
+        val working = FakeTp20Ecu(
+            0x01,
+            obd = { c -> if (c == "0105") throw CancellationException("стоп") else null },
+            answer = { req ->
+                if (req == listOf(0x21, 115)) listOf(0x61, 115, 0x01, 0xC8, 0x28, 0x21, 0x85, 0x12, 0x12, 0xFA, 0xC8, 0x12, 0xFA, 0xC6)
+                else listOf(0x7F, req[0], 0x12)
+            },
+        )
+        val job = launch { src.cycle(working, PollTarget(null, keys)) }
+        testScheduler.advanceUntilIdle()
+        assertTrue(job.isCancelled)
+        assertEquals(null, engine.state.value.sourceError)
+        assertEquals(1600.0, engine.state.value.readings.getValue(ReadKey(TpPids.ENGINE, TpPids.pid(115, 1))).value!!, 0.01)
+    }
 }

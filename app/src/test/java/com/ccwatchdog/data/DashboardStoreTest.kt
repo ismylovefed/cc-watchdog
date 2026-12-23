@@ -3,7 +3,6 @@ package com.ccwatchdog.data
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.ccwatchdog.obd.protocol.CanPids
 import com.ccwatchdog.obd.protocol.ClusterPids
 import com.ccwatchdog.obd.protocol.PollTarget
 import com.ccwatchdog.obd.protocol.ReadKey
@@ -35,7 +34,25 @@ class DashboardStoreTest {
         assertEquals(listOf(ScreenTheme.ENGINE, ScreenTheme.GEARBOX, ScreenTheme.OTHER), pages.map { it.theme })
         assertEquals(11, pages[0].gauges.size) // + пропуски зажигания (18.11.2026)
         assertTrue(pages[1].gauges.all { it.ecu == TpPids.GEARBOX })
-        assertTrue(pages[2].gauges.all { it.ecu == CanPids.CAN_ECU })
+        assertTrue(pages[2].gauges.all { it.ecu == "7E8" })
+    }
+
+    @Test fun legacyCanGaugesAreRemovedAndOtherRefilledOnLoad() {
+        val legacy = listOf(
+            DashPage("engine", "Двигатель", null, listOf(e(115, 4), g("CAN", 0xC008)), ScreenTheme.ENGINE),
+            DashPage("other", "Остальное", "CAN", listOf(g("CAN", 0xC006), g("CAN", 0xC007)), ScreenTheme.OTHER),
+        )
+        prefs.edit()
+            .putBoolean("three_screens", true)
+            .putBoolean("misfires_added", true)
+            .putString("pages", DashboardStore.toJson(legacy))
+            .commit()
+        val pages = DashboardStore(prefs).pages.value
+        assertEquals(listOf(e(115, 4)), pages[0].gauges)
+        assertNull(pages[1].ecu)
+        assertEquals(DashboardStore.defaultOtherGauges(), pages[1].gauges)
+        // Очищенная раскладка сохранена в prefs.
+        assertEquals(pages, DashboardStore.fromJson(prefs.getString("pages", "")!!))
     }
 
     @Test fun oldTabsAreReplacedOnceAndKeptAsBackup() {
@@ -64,15 +81,12 @@ class DashboardStoreTest {
 
     @Test fun pollSourceFollowsGauges() {
         fun target(vararg gauges: GaugeConf): PollTarget = DashPage("p", "p", null, gauges.toList()).target()
-        val can = g(CanPids.CAN_ECU, CanPids.VOLTAGE)
 
-        // Один источник — напрямую, шина на способ опроса не влияет.
+        // Один источник — напрямую.
         assertEquals(TpPids.ENGINE, target(e(115, 4), e(20, 1)).ecu)
-        assertEquals(TpPids.ENGINE, target(e(115, 4), can).ecu)
-        assertEquals("7E8", target(g("7E8", 0x05), can).ecu)
+        assertEquals("7E8", target(g("7E8", 0x05)).ecu)
         assertEquals(ClusterPids.ECU, target(g(ClusterPids.ECU, ClusterPids.OIL)).ecu)
-        assertEquals(CanPids.CAN_ECU, target(can).ecu)
-        assertFalse(MixedLiveSource.isMixed(target(e(115, 4), can)))
+        assertFalse(MixedLiveSource.isMixed(target(e(115, 4), e(20, 1))))
         // Несколько источников — смешанный опрос.
         val mixed = target(e(115, 4), g("7E8", 0x05))
         assertNull(mixed.ecu)
@@ -87,7 +101,7 @@ class DashboardStoreTest {
         val (engine, gearbox, other) = DashboardStore.threeScreens()
         assertTrue(MixedLiveSource.isMixed(engine.target()))
         assertEquals(TpPids.GEARBOX, gearbox.target().ecu)
-        assertEquals(CanPids.CAN_ECU, other.target().ecu)
+        assertEquals("7E8", other.target().ecu)
     }
 
     @Test fun sensorsSortedIntoThemes() {
@@ -95,12 +109,9 @@ class DashboardStoreTest {
         assertEquals(ScreenTheme.ENGINE, theme(TpPids.ENGINE, TpPids.pid(20, 1)))
         assertEquals(ScreenTheme.ENGINE, theme(ClusterPids.ECU, ClusterPids.OIL))
         assertEquals(ScreenTheme.ENGINE, theme("7E8", 0x05))
-        assertEquals(ScreenTheme.ENGINE, theme(CanPids.CAN_ECU, CanPids.BOOST))
         assertEquals(ScreenTheme.GEARBOX, theme(TpPids.GEARBOX, TpPids.pid(11, 1)))
-        assertEquals(ScreenTheme.GEARBOX, theme(CanPids.CAN_ECU, CanPids.SELECTOR))
         assertEquals(ScreenTheme.OTHER, theme("7E8", 0x0D))
         assertEquals(ScreenTheme.OTHER, theme("7E8", 0x42))
-        assertEquals(ScreenTheme.OTHER, theme(CanPids.CAN_ECU, CanPids.DOORS))
         assertEquals(ScreenTheme.OTHER, theme("7E9", 0x05))
     }
 

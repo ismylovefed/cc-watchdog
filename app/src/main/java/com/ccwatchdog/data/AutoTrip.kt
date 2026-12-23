@@ -2,7 +2,6 @@ package com.ccwatchdog.data
 
 import android.content.SharedPreferences
 import com.ccwatchdog.obd.Phase
-import com.ccwatchdog.obd.protocol.CanPids
 import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.Reading
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,7 +43,7 @@ class BehaviorStore(private val prefs: SharedPreferences) {
 
 /**
  * Автозапись поездки: старт — скорость > [START_KMH] держится [START_MS]; стоп — стоим ([STOP_KMH]) [STOP_MS]
- * или связь потеряна (тогда запись останавливает сам Recorder). Скорость — с шины CAN или OBD 0D, только свежая.
+ * или связь потеряна (тогда запись останавливает сам Recorder). Скорость — по OBD 0D, только свежая.
  * Ручную запись не трогает: останавливает только ту, что начала сама.
  */
 class AutoTripLogic(private val clock: () -> Long = System::currentTimeMillis) {
@@ -57,7 +56,7 @@ class AutoTripLogic(private val clock: () -> Long = System::currentTimeMillis) {
 
     fun step(phase: Phase, readings: Map<ReadKey, Reading>, recording: Boolean, enabled: Boolean): Action {
         val now = clock()
-        val speed = readings.filter { (k, r) -> (k.pid == CanPids.SPEED || k.pid == 0x0D) && r.isFresh(now) }.values.mapNotNull { it.value }.maxOrNull()
+        val speed = readings.filter { (k, r) -> k.pid == 0x0D && r.isFresh(now) }.values.mapNotNull { it.value }.maxOrNull()
         if (!recording) startedByAuto = false
         if (!enabled || phase != Phase.READY || speed == null) {
             movingSince = null

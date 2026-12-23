@@ -6,8 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.ccwatchdog.BuildConfig
 import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.obd.Phase
-import com.ccwatchdog.obd.protocol.CanPids
-import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.vag.MileageCheck
 import com.ccwatchdog.vag.MileageCheckRunner
 import com.ccwatchdog.vag.MileageReport
@@ -46,10 +44,8 @@ class MileageViewModel(app: Application) : AndroidViewModel(app) {
             _ui.value = _ui.value.copy(running = true, progress = "подготовка…", error = null)
             var runner: MileageCheckRunner? = null
             try {
-                val can = wa.liveData.state.value.readings[ReadKey(CanPids.CAN_ECU, CanPids.ODOMETER)]
-                    ?.takeIf { it.isFresh(System.currentTimeMillis(), 60_000) }?.value?.toInt()
                 val report = wa.liveData.exclusive { proto ->
-                    MileageCheckRunner(proto, wa.exchangeLog).also { runner = it }.run(can) { p -> _ui.value = _ui.value.copy(progress = p) }
+                    MileageCheckRunner(proto, wa.exchangeLog).also { runner = it }.run { p -> _ui.value = _ui.value.copy(progress = p) }
                 }
                 _ui.value = if (report == null) _ui.value.copy(error = "нет связи с адаптером") else _ui.value.copy(report = report)
             } finally {

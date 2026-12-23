@@ -29,8 +29,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.data.FuelMath
 import com.ccwatchdog.data.Refuel
-import com.ccwatchdog.obd.protocol.CanPids
-import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.presentation.components.Panel
 import com.ccwatchdog.presentation.theme.GaugeFont
 import com.ccwatchdog.presentation.theme.LocalStatusColors
@@ -43,7 +41,6 @@ import java.util.Locale
 fun FuelPanel() {
     val app = LocalContext.current.applicationContext as WatchdogApp
     val list by app.refuels.list.collectAsStateWithLifecycle()
-    val live by app.liveData.state.collectAsStateWithLifecycle()
     val c = LocalStatusColors.current
     var addOpen by remember { mutableStateOf(false) }
     var removeTarget by remember { mutableStateOf<Refuel?>(null) }
@@ -57,7 +54,7 @@ fun FuelPanel() {
         }
         if (list.isEmpty()) {
             Text(
-                "Вносите заправки: литры, цена и пробег (подставится с шины CAN, если она слушается). " +
+                "Вносите заправки: литры, цена и пробег. " +
                     "Расход считается между двумя заправками «до полного».",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -87,10 +84,9 @@ fun FuelPanel() {
     }
 
     if (addOpen) {
-        val canOdo = live.readings[ReadKey(CanPids.CAN_ECU, CanPids.ODOMETER)]?.takeIf { it.isFresh(System.currentTimeMillis(), 60_000) }?.value
         var liters by remember { mutableStateOf("") }
         var price by remember { mutableStateOf(list.firstOrNull()?.pricePerLiter?.let { "%.2f".format(Locale.US, it) } ?: "") }
-        var odo by remember { mutableStateOf(canOdo?.let { "%.0f".format(it) } ?: "") }
+        var odo by remember { mutableStateOf("") }
         var full by remember { mutableStateOf(true) }
         fun num(s: String) = s.replace(',', '.').trim().toDoubleOrNull()
         AlertDialog(
@@ -103,7 +99,7 @@ fun FuelPanel() {
                     OutlinedTextField(price, { price = it }, label = { Text("Цена за литр, ₽") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                     OutlinedTextField(
                         odo, { odo = it },
-                        label = { Text(if (canOdo != null) "Пробег, км (с шины)" else "Пробег, км") },
+                        label = { Text("Пробег, км") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )

@@ -23,12 +23,12 @@ object PollPriority {
 
     /** Группы TP2.0 со средней частотой обновления. */
     private val MEDIUM_TP_GROUPS = mapOf(
-        TpPids.ENGINE to setOf(114),
+        TpPids.ENGINE to setOf(15, 114),
     )
 
-    /** Инертные группы TP2.0: счётчики пропусков двигателя (14–16), масло и температуры сцеплений DSG (11, 26). */
+    /** Инертные группы TP2.0: счётчики пропусков двигателя (14, 16), масло и температуры сцеплений DSG (11, 26). */
     private val SLOW_TP_GROUPS = mapOf(
-        TpPids.ENGINE to setOf(14, 15, 16),
+        TpPids.ENGINE to setOf(14, 16),
         TpPids.GEARBOX to setOf(11, 26),
     )
 
@@ -39,7 +39,6 @@ object PollPriority {
     }
 
     fun tierOfKey(key: ReadKey): Tier = when (key.ecu) {
-        CanPids.CAN_ECU -> Tier.FAST
         ClusterPids.ECU -> Tier.SLOW
         in TpPids.ECUS -> TpPids.group(key.pid)?.let { tierOfGroup(key.ecu, it) } ?: Tier.FAST
         else -> if (key.pid in SLOW_OBD_PIDS) Tier.SLOW else Tier.FAST

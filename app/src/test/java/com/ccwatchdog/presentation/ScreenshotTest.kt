@@ -217,14 +217,13 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
     fun teyesSensorPicker() {
         val T = com.ccwatchdog.obd.protocol.TpPids
-        val C = com.ccwatchdog.obd.protocol.CanPids
         val prefs = rule.activity.getSharedPreferences("shot-picker", android.content.Context.MODE_PRIVATE)
         val store = com.ccwatchdog.data.DashboardStore(prefs)
         val page = store.pages.value[0]
         val keys = listOf(
-            ReadKey(T.ENGINE, T.pid(115, 1)), ReadKey("7E8", 0x0C), ReadKey(C.CAN_ECU, C.RPM),
+            ReadKey(T.ENGINE, T.pid(115, 1)), ReadKey("7E8", 0x0C),
             ReadKey(com.ccwatchdog.obd.protocol.ClusterPids.ECU, com.ccwatchdog.obd.protocol.ClusterPids.OIL),
-            ReadKey(C.CAN_ECU, C.OIL),
+            ReadKey("7E8", 0x5C),
         )
         rule.setContent {
             WatchdogTheme {
@@ -251,28 +250,6 @@ class ScreenshotTest {
             }
         }
         save("teyes_knock_peaks")
-    }
-
-    @Test @Config(qualifiers = "w833dp-h500dp-land-hdpi")
-    fun teyesCanDashboard() {
-        val now = 100_000L
-        val P = com.ccwatchdog.obd.protocol.CanPids
-        val gauges = listOf(
-            P.RPM to GaugeStyle.DIAL, P.SPEED to GaugeStyle.DIAL, P.SELECTOR to GaugeStyle.NUMBER,
-            P.OIL to GaugeStyle.BAR, P.BOOST to GaugeStyle.TREND, P.DOORS to GaugeStyle.NUMBER,
-        ).map { (pid, st) -> GaugeConf(P.CAN_ECU, pid, st) }
-        val values = mapOf(P.RPM to 2350.0, P.SPEED to 64.0, P.SELECTOR to 5.0, P.OIL to 95.0, P.BOOST to 1.32, P.DOORS to 0.0)
-        val readings = values.map { (pid, v) -> ReadKey(P.CAN_ECU, pid) to Reading(pid, v, now - 200, ReadingStatus.OK, now - 200, null, P.CAN_ECU) }.toMap()
-        val history = mapOf(ReadKey(P.CAN_ECU, P.BOOST) to (0 until 40).map { ChartPoint(now - 40_000 + it * 1000L, 1.0 + (it % 9) * 0.08) })
-        val live = LiveState(Discovery(), readings, history, polling = true, addressing = null)
-        rule.setContent {
-            WatchdogTheme {
-                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
-                    DashboardPageView(DashPage("c", "Шина CAN", P.CAN_ECU, gauges), live, now) {}
-                }
-            }
-        }
-        save("teyes_can_dashboard")
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
@@ -326,7 +303,7 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w411dp-h891dp-port-xxhdpi")
     fun phoneMileage() {
         val marks = com.ccwatchdog.vag.MileageCheckTest.sampleMarks()
-        val r = com.ccwatchdog.vag.MileageReport(1_792_840_000_000, 187_410, "3C8920880M", null, marks, emptyList())
+        val r = com.ccwatchdog.vag.MileageReport(1_792_840_000_000, 187_410, "3C8920880M", marks, emptyList())
         rule.setContent {
             WatchdogTheme {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {

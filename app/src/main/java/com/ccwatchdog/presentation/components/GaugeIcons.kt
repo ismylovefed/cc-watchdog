@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
-import com.ccwatchdog.obd.protocol.CanPids
+import com.ccwatchdog.obd.protocol.ClusterPids
 import com.ccwatchdog.obd.protocol.TpPids
 
 /**
@@ -267,7 +267,7 @@ object GaugeIcons {
     }
 
     /** Иконка для параметра; неизвестный — циферблат. */
-    fun forPid(pid: Int): ImageVector = TpPids.group(pid)?.let { forGroup(it, TpPids.field(pid)) } ?: forObdOrCan(pid)
+    fun forPid(pid: Int): ImageVector = TpPids.group(pid)?.let { forGroup(it, TpPids.field(pid)) } ?: forObdOrCluster(pid)
 
     /** Поля групп TP2.0 (см. [TpPids]). */
     private fun forGroup(group: Int, field: Int): ImageVector = when (group) {
@@ -275,30 +275,26 @@ object GaugeIcons {
         11 -> Oil
         26 -> Selector
         20 -> Spark
+        15 -> if (field >= 5) Throttle else Speed
         115 -> if (field == 1) Rpm else Boost
         3 -> if (field == 2) Airflow else Spark
         else -> Speed
     }
 
-    private fun forObdOrCan(pid: Int): ImageVector = when (pid) {
-        0x0C, CanPids.RPM -> Rpm
-        0x0D, CanPids.SPEED -> Speed
-        0x05, CanPids.COOLANT -> Coolant
-        0x5C, CanPids.OIL -> Oil
-        CanPids.BOOST -> Boost
-        0x42, CanPids.VOLTAGE -> Battery
-        0x46, CanPids.OUTSIDE -> Outside
+    private fun forObdOrCluster(pid: Int): ImageVector = when (pid) {
+        0x0C -> Rpm
+        0x0D -> Speed
+        0x05 -> Coolant
+        0x5C, ClusterPids.OIL -> Oil
+        0x42 -> Battery
+        0x46 -> Outside
         0x0F -> IntakeAir
         0x10 -> Airflow
         0x04, 0x43 -> Engine
         0x11, 0x45, 0x47, 0x4C -> Throttle
         0x49, 0x4A -> Pedal
-        CanPids.SELECTOR -> Selector
-        CanPids.BRAKE -> Brake
-        0x2F, CanPids.FUEL -> Fuel
-        0x21, 0x31, CanPids.ODOMETER -> Road
-        CanPids.DOORS -> Door
-        CanPids.STEERING -> Steering
+        0x2F -> Fuel
+        0x21, 0x31 -> Road
         0x0E -> Spark
         0x06, 0x07 -> Trim
         0x0B, 0x33 -> Pressure

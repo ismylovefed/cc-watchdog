@@ -1,6 +1,6 @@
 package com.ccwatchdog.data
 
-import com.ccwatchdog.obd.protocol.CanPids
+import com.ccwatchdog.obd.protocol.ClusterPids
 import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.Reading
 import com.ccwatchdog.obd.protocol.ReadingStatus
@@ -39,9 +39,11 @@ class AlertsAndTripsTest {
         val partial = mapOf(r(e, TpPids.pid(115, 3), 900.0), r(e, TpPids.pid(115, TpPids.BOOST_DEFICIT), 400.0))
         assertTrue(AlertRules.evaluate(partial, now, cfg).isEmpty())
         // 11,8 В при выключенном моторе — норма; при 800 об/мин — предупреждение.
-        assertTrue(AlertRules.evaluate(mapOf(r(CanPids.CAN_ECU, CanPids.VOLTAGE, 11.8)), now, cfg).isEmpty())
-        val running = mapOf(r(CanPids.CAN_ECU, CanPids.VOLTAGE, 11.8), r(CanPids.CAN_ECU, CanPids.RPM, 800.0))
+        assertTrue(AlertRules.evaluate(mapOf(r("7E8", 0x42, 11.8)), now, cfg).isEmpty())
+        val running = mapOf(r("7E8", 0x42, 11.8), r("7E8", 0x0C, 800.0))
         assertEquals(setOf(AlertKind.VOLTAGE_LOW), AlertRules.evaluate(running, now, cfg).keys)
+        // Температура масла со щитка 17 (DID 202F).
+        assertEquals(setOf(AlertKind.ENGINE_OIL), AlertRules.evaluate(mapOf(r(ClusterPids.ECU, ClusterPids.OIL, 132.0)), now, cfg).keys)
         // Откат: значения отрицательные (−2,3 в записи) — сравнивается модуль.
         assertTrue(AlertRules.evaluate(mapOf(r(e, TpPids.pid(20, 3), -2.3)), now, cfg).isEmpty())
         assertEquals(setOf(AlertKind.KNOCK), AlertRules.evaluate(mapOf(r(e, TpPids.pid(20, 3), -4.5)), now, cfg).keys)

@@ -12,8 +12,6 @@ data class PidDef(
     val decimals: Int,
     val decode: (IntArray) -> Double,
     val text: ((Double) -> String)? = null,
-    /** Сигнал шины CAN (не OBD-запрос): CAN ID источника. */
-    val canId: String? = null,
     /** false — расшифровка только по документации, на этой машине не сверена (показывается «не подтверждено»). */
     val verified: Boolean = true,
     /** Значение щитка по UDS 22 (блок 17): номер DID. */
@@ -22,7 +20,7 @@ data class PidDef(
     val hex: String get() = "%02X".format(pid)
 
     /** Подпись источника для интерфейса. */
-    val source: String get() = canId?.let { "CAN $it" } ?: did?.let { "DID %04X".format(it) } ?: "PID $hex"
+    val source: String get() = did?.let { "DID %04X".format(it) } ?: "PID $hex"
 
     fun format(v: Double): String = text?.invoke(v) ?: if (decimals == 0) "%.0f".format(v) else "%.${decimals}f".format(v)
 }
@@ -79,7 +77,7 @@ object Pids {
         PidDef(0x4A, "Педаль газа E", "%", 1, 0, ::pct),
         PidDef(0x4C, "Заданное открытие дросселя", "%", 1, 0, ::pct),
         PidDef(0x5C, "Температура масла", "°C", 1, 0, ::temp),
-    ) .plus(CanPids.defs).plus(TpPids.defs).plus(ClusterPids.defs).associateBy { it.pid }
+    ).plus(TpPids.defs).plus(ClusterPids.defs).associateBy { it.pid }
 
     /** Формулы декодирования (SAE J1979) — сохраняются в CSV рядом с исходными байтами. */
     val FORMULAS: Map<Int, String> = mapOf(
@@ -90,7 +88,7 @@ object Pids {
         0x3C to "(256A+B)/10-40", 0x42 to "(256A+B)/1000", 0x43 to "(256A+B)*100/255", 0x44 to "(256A+B)*2/65536",
         0x45 to "A*100/255", 0x46 to "A-40", 0x47 to "A*100/255", 0x49 to "A*100/255", 0x4A to "A*100/255",
         0x4C to "A*100/255", 0x5C to "A-40",
-    ) + CanPids.FORMULAS + TpPids.FORMULAS + ClusterPids.FORMULAS
+    ) + TpPids.FORMULAS + ClusterPids.FORMULAS
 
     /**
      * Диапазоны шкал для циферблата/полосы — только для отображения, НЕ пределы безопасности.
@@ -103,7 +101,7 @@ object Pids {
         0x33 to 60.0..110.0, 0x34 to 0.5..1.5, 0x3C to 0.0..1000.0, 0x42 to 10.0..16.0, 0x43 to 0.0..100.0,
         0x44 to 0.5..1.5, 0x45 to 0.0..100.0, 0x46 to -30.0..50.0, 0x47 to 0.0..100.0, 0x49 to 0.0..100.0,
         0x4A to 0.0..100.0, 0x4C to 0.0..100.0, 0x5C to 0.0..150.0,
-    ) + CanPids.RANGES + TpPids.RANGES + ClusterPids.RANGES
+    ) + TpPids.RANGES + ClusterPids.RANGES
 
     /** Параметры, показываемые по умолчанию (если ЭБУ их поддерживает). */
     val DEFAULT_SELECTION = setOf(0x0C, 0x0D, 0x05, 0x0F, 0x04, 0x11, 0x0B, 0x5C)

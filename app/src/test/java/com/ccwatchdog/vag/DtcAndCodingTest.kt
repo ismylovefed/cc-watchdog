@@ -8,7 +8,6 @@ import com.ccwatchdog.obd.elm.AdapterProtocol
 import com.ccwatchdog.obd.elm.AdapterResponse
 import com.ccwatchdog.obd.elm.InitReport
 import com.ccwatchdog.obd.elm.InitStep
-import com.ccwatchdog.obd.protocol.CanPids
 import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.Reading
 import com.ccwatchdog.obd.protocol.ReadingStatus
@@ -109,7 +108,7 @@ class DtcAndCodingTest {
         assertEquals(9, ecu.kwp.size) // 4 варианта + сессия + 4 варианта
     }
 
-    private fun speed(v: Double, at: Long) = mapOf(ReadKey(CanPids.CAN_ECU, CanPids.SPEED) to Reading(CanPids.SPEED, v, at, ReadingStatus.OK, at, null, CanPids.CAN_ECU))
+    private fun speed(v: Double, at: Long) = mapOf(ReadKey("7E8", 0x0D) to Reading(0x0D, v, at, ReadingStatus.OK, at, null, "7E8"))
 
     @Test fun autoTripStartsAfter10sMovingAndStopsOnlyItsOwnAfter5min() {
         var t = 0L

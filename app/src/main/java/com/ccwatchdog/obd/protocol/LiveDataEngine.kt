@@ -95,6 +95,8 @@ data class LiveState(
     val polling: Boolean = false,
     /** Как реально идёт опрос: «7E8 напрямую», «все блоки». */
     val addressing: String? = null,
+    /** Сообщение об ошибке активного источника (например, TP2.0 не открылся). */
+    val sourceError: String? = null,
 )
 
 /**
@@ -136,14 +138,20 @@ class LiveDataEngine(
                 if (ready) {
                     session.protocol?.let { run(it) }
                 } else {
-                    _state.update { it.copy(polling = false, addressing = null) }
+                    _state.update { it.copy(polling = false, addressing = null, sourceError = null) }
                 }
             }
         }
     }
 
     fun setTarget(t: PollTarget?) {
+        val changed = _target.value != t
         _target.value = t
+        if (changed) _state.update { it.copy(sourceError = null) }
+    }
+
+    fun setSourceError(message: String?) {
+        if (_state.value.sourceError != message) _state.update { it.copy(sourceError = message) }
     }
 
     fun setProfile(p: PollProfile) {
@@ -232,6 +240,10 @@ class LiveDataEngine(
         while (true) {
             val d = _state.value.discovery
             val t = _target.value ?: PollTarget(d.primaryEcu, d.supported.filter { it in Pids.DEFAULT_SELECTION }.map { ReadKey(d.primaryEcu!!, it) }.toSet())
+            if (isExternallyPolled(t)) {
+                delay(300)
+                continue
+            }
             // Опрашиваются только поддерживаемые блоком PID с известной формулой.
             val allKeys = t.keys.filter { it.pid in Pids.all && it.pid in d.supported(it.ecu) }
             if (allKeys.isEmpty()) {
@@ -446,7 +458,7 @@ class LiveDataEngine(
     }
 
     /**
-     * Значение из внешнего пассивного источника (шина CAN): попадает в приборы, историю и запись,
+     * Значение из внешнего источника (группы TP2.0, DID щитка, демо): попадает в показания, историю и запись,
      * как обычное измерение. Опрос OBD при этом не затрагивается.
      */
     fun external(key: ReadKey, value: Double, atMillis: Long, raw: String?) {
@@ -475,6 +487,12 @@ class LiveDataEngine(
         const val FUNCTIONAL = "7DF"
         const val MAX_MULTI_PIDS = 6
         private const val HISTORY = 120
+
+        /** Экран, который опрашивают GroupLiveSource / ClusterLiveSource / MixedLiveSource — движок OBD в него не вмешивается. */
+        fun isExternallyPolled(t: PollTarget): Boolean =
+            t.ecu in TpPids.ECUS ||
+                t.ecu == ClusterPids.ECU ||
+                (t.ecu == null && t.keys.any { it.ecu in TpPids.ECUS || it.ecu == ClusterPids.ECU })
 
         /** 7E8…7EF → 7E0…7E7 (ISO 15765-4, 11 бит). Для других ID физическая адресация не используется. */
         fun requestId(ecu: String): String? {

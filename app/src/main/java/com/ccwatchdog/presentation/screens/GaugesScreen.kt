@@ -87,7 +87,6 @@ import com.ccwatchdog.data.DashboardStore
 import com.ccwatchdog.data.GaugeConf
 import com.ccwatchdog.data.GaugeStyle
 import com.ccwatchdog.obd.Phase
-import com.ccwatchdog.obd.protocol.CanPids
 import com.ccwatchdog.obd.protocol.ClusterPids
 import com.ccwatchdog.obd.protocol.Discovery
 import com.ccwatchdog.obd.protocol.LiveDataEngine
@@ -124,7 +123,6 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
         }
     }
     val demo by app.demo.on.collectAsStateWithLifecycle()
-    val canOpen = app.canBus.state.collectAsStateWithLifecycle().value.open
     // Вкладки — экраны владельца («Панель» со стрелками убрана по его решению 07.11.2026).
     val pager = rememberPagerState { pages.size }
     val scope = rememberCoroutineScope()
@@ -205,14 +203,12 @@ fun GaugesScreen(onOpenConnection: () -> Unit) {
             }
         }
 
-        // Шину CAN слушают вручную: без этого её приборы остаются пустыми.
-        if (page?.gauges?.any { it.ecu == CanPids.CAN_ECU } == true && !canOpen && !demo) {
+        if (session.phase == Phase.READY && !demo && live.sourceError != null) {
             Row(
-                Modifier.fillMaxWidth().plate(PanelShape, MaterialTheme.colorScheme.surfaceContainer, raised = false).padding(start = 16.dp),
+                Modifier.fillMaxWidth().plate(PanelShape, MaterialTheme.colorScheme.surfaceContainer, raised = false).padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Шина CAN не открыта", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                TextButton(onClick = onOpenConnection, modifier = Modifier.heightIn(min = 56.dp)) { Text("Открыть") }
+                Text(live.sourceError!!, style = MaterialTheme.typography.bodyMedium, color = LocalStatusColors.current.unverified, modifier = Modifier.weight(1f))
             }
         }
 
@@ -252,7 +248,7 @@ fun DashboardPageView(
     val d = live.discovery
     // До обнаружения показываем всё настроенное; после — только то, что блок поддерживает.
     val gauges = page.gauges.filter { g ->
-        g.pid in Pids.all && (g.ecu == CanPids.CAN_ECU || g.ecu in TpPids.ECUS || g.ecu == ClusterPids.ECU || !d.done || d.ecus.isEmpty() || g.pid in d.supported(g.ecu))
+        g.pid in Pids.all && (g.ecu in TpPids.ECUS || g.ecu == ClusterPids.ECU || !d.done || d.ecus.isEmpty() || g.pid in d.supported(g.ecu))
     }
     if (gauges.isEmpty()) {
         Panel(Modifier.fillMaxWidth()) {
@@ -387,11 +383,10 @@ private fun PageEditSheet(
                 )
             }
             if (!d.done) Text("Датчики OBD появятся после подключения.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            // Группы — первыми: это основные датчики, у OBD и шины часть значений дублируется.
-            val sources = (listOf(TpPids.ENGINE, TpPids.GEARBOX, ClusterPids.ECU) + d.ecus.keys.filter { it != "?" } + CanPids.CAN_ECU).distinct()
+            // Группы — первыми: это основные датчики, у OBD часть значений дублируется.
+            val sources = (listOf(TpPids.ENGINE, TpPids.GEARBOX, ClusterPids.ECU) + d.ecus.keys.filter { it != "?" }).distinct()
             val available = sources.flatMap { e ->
                 when (e) {
-                    CanPids.CAN_ECU -> CanPids.ALL.sorted()
                     in TpPids.ECUS -> TpPids.forEcu(e)
                     ClusterPids.ECU -> ClusterPids.ALL
                     else -> d.supported(e).filter { it in Pids.all }.sorted()
@@ -451,9 +446,8 @@ private fun toggle(page: DashPage, k: ReadKey, conf: GaugeConf?) = page.copy(
     gauges = if (conf != null) page.gauges - conf else page.gauges + GaugeConf(k.ecu, k.pid, DashboardStore.styleFor(k.pid)),
 )
 
-/** Откуда значение: у одного показателя бывает несколько источников (обороты — группа, OBD и шина). */
+/** Откуда значение: у одного показателя бывает несколько источников (обороты — группа и OBD). */
 private fun sourceTag(k: ReadKey) = when (k.ecu) {
-    CanPids.CAN_ECU -> "шина"
     in TpPids.ECUS -> "группы"
     ClusterPids.ECU -> "щиток"
     "7E8" -> "OBD"

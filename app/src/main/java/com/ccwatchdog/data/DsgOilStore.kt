@@ -4,7 +4,6 @@ import android.content.SharedPreferences
 import com.ccwatchdog.logging.ExchangeLog
 import com.ccwatchdog.obd.elm.AdapterProtocol
 import com.ccwatchdog.obd.elm.AdapterResponse
-import com.ccwatchdog.obd.protocol.CanPids
 import com.ccwatchdog.obd.protocol.LiveDataEngine
 import com.ccwatchdog.obd.protocol.Mode01Parser
 import com.ccwatchdog.obd.protocol.Pids
@@ -138,7 +137,7 @@ class DsgOilCollector(
         proto.send("ATH1", 2000, 1)
         val coolant = obd(proto, 0x05)
         val intake = obd(proto, 0x0F)
-        val outside = engine.state.value.readings[ReadKey(CanPids.CAN_ECU, CanPids.OUTSIDE)]?.takeIf { it.isFresh(now) }?.value
+        val outside = engine.state.value.readings[ReadKey("7E8", 0x46)]?.takeIf { it.isFresh(now) }?.value
         if (!DsgOilCalibration.isColdStart(coolant, intake, outside)) {
             start = null
             return
@@ -167,7 +166,7 @@ class DsgOilCollector(
         }
         val raw = field?.let(DsgOilCalibration::raw) ?: return
         start = null
-        val outside = engine.state.value.readings[ReadKey(CanPids.CAN_ECU, CanPids.OUTSIDE)]?.takeIf { it.isFresh(at) }?.value
+        val outside = engine.state.value.readings[ReadKey("7E8", 0x46)]?.takeIf { it.isFresh(at) }?.value
         DsgOilCalibration.coldPoint(raw, s.coolant, s.intake, outside, at, "холодный пуск, группы DSG")
             ?.let { store.add(it, s.carId) }
     }
@@ -183,7 +182,7 @@ class DsgOilCollector(
                 lastAt = at
                 if (at - s.at !in 0..WINDOW_MS) return@collect
                 start = null // одна попытка на подключение
-                val outside = st.readings[ReadKey(CanPids.CAN_ECU, CanPids.OUTSIDE)]?.takeIf { it.isFresh(at) }?.value
+                val outside = st.readings[ReadKey("7E8", 0x46)]?.takeIf { it.isFresh(at) }?.value
                 DsgOilCalibration.coldPoint(DsgOilCalibration.rawFromText(r.raw), s.coolant, s.intake, outside, at, "холодный пуск, приборы")
                     ?.let { store.add(it, s.carId) }
             }

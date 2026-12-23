@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Build
@@ -45,9 +43,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
@@ -72,6 +67,7 @@ import com.ccwatchdog.presentation.theme.ReliefText
 import com.ccwatchdog.presentation.components.MarkingLine
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ccwatchdog.WatchdogApp
 import com.ccwatchdog.presentation.screens.PhaseChip
@@ -116,27 +112,38 @@ fun AppScaffold(widthClass: WindowWidthSizeClass, initial: Destination = Destina
 
 @Composable
 private fun WideLayout(current: Destination, navigate: (Destination) -> Unit) {
-    Row(
+    Column(
         Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        // Rail — полоса резины: пункты утоплены, выбранный выступает и несёт мел-кромку слева.
-        NavigationRail(
-            containerColor = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.plate(androidx.compose.ui.graphics.RectangleShape, MaterialTheme.colorScheme.surface),
-        ) {
-            // 8 разделов × 56 dp помещаются в высоту Teyes (≈500 dp); прокрутка — запас для меньших экранов.
-            Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Destination.entries.forEach { d ->
-                    RailItem(d, d == current) { navigate(d) }
-                }
-            }
+        Content(
+            current,
+            navigate,
+            compact = false,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 12.dp),
+        )
+        WideBottomBar(current, navigate)
+    }
+}
+
+/** Нижняя полоса разделов на широких экранах (Teyes и планшеты): все 8 пунктов в ряд без обрезки подписей. */
+@Composable
+private fun WideBottomBar(current: Destination, navigate: (Destination) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .plate(androidx.compose.ui.graphics.RectangleShape, MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Destination.entries.forEach { d ->
+            BottomNavItem(d, d == current, { navigate(d) }, Modifier.weight(1f))
         }
-        Content(current, navigate, compact = false, modifier = Modifier.weight(1f).padding(start = 8.dp, end = 24.dp, top = 16.dp))
     }
 }
 
@@ -195,22 +202,35 @@ private fun PhoneLayout(current: Destination, navigate: (Destination) -> Unit) {
     }
 }
 
-/** Пункт rail: 56 dp, чтобы все 8 разделов помещались в 500 dp Teyes; выбранный несёт мел-кромку слева. */
+/** Пункт нижней полосы: без жёсткой высоты, чтобы подпись не обрезалась при крупном шрифте системы. */
 @Composable
-private fun RailItem(d: Destination, selected: Boolean, onClick: () -> Unit) {
+private fun BottomNavItem(d: Destination, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Column(
-        Modifier
-            .width(80.dp)
-            .height(56.dp)
-            .drawBehind { if (selected) drawRect(chalk, topLeft = Offset(0f, 6.dp.toPx()), size = Size(3.dp.toPx(), size.height - 12.dp.toPx())) }
+        modifier
+            .heightIn(min = 60.dp)
+            .drawBehind {
+                if (selected) {
+                    drawRect(
+                        chalk,
+                        topLeft = Offset(12.dp.toPx(), 0f),
+                        size = Size((size.width - 24.dp.toPx()).coerceAtLeast(0f), 3.dp.toPx()),
+                    )
+                }
+            }
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(horizontal = 2.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         CompositionLocalProvider(LocalContentColor provides if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) {
             RailGlyph(d.icon, selected)
-            Text(railLabel(d).uppercase(), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            Text(
+                railLabel(d).uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

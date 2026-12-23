@@ -91,23 +91,9 @@ private fun readSnapshot(context: Context): BtSnapshot {
     return BtSnapshot(adapter != null, enabled, granted)
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ConnectionScreen() {
-    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf("OBD-адаптер (Bluetooth)", "Шина CAN (USB)").forEachIndexed { i, t ->
-                SegmentedButton(
-                    selected = tab == i,
-                    onClick = { tab = i },
-                    shape = SegmentedButtonDefaults.itemShape(i, 2),
-                    modifier = Modifier.heightIn(min = 56.dp),
-                ) { Text(t) }
-            }
-        }
-        if (tab == 0) ObdConnectionSection() else CanBusSection()
-    }
+    ObdConnectionSection()
 }
 
 @Composable

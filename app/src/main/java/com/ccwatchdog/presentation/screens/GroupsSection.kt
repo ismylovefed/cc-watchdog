@@ -378,7 +378,12 @@ private fun GroupRow(address: Int, r: GroupRead) {
                     }
                 }
             }
-            is GroupRead.Negative -> Text(KwpGroups.negativeText(r.code), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            is GroupRead.Negative -> {
+                val hint = if (address == 0x01 && r.group in 128..254 && (r.code == 0x12 || r.code == 0x31)) {
+                    " — на MED17 группа ${r.group} обычно в полях 5–8 группы ${r.group - 127}"
+                } else ""
+                Text(KwpGroups.negativeText(r.code) + hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            }
             is GroupRead.Failed -> Text(r.reason, style = MaterialTheme.typography.bodyMedium, color = c.error, modifier = Modifier.weight(1f))
         }
     }

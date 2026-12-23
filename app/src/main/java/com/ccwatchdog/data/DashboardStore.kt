@@ -1,7 +1,6 @@
 package com.ccwatchdog.data
 
 import android.content.SharedPreferences
-import com.ccwatchdog.obd.protocol.CanPids
 import com.ccwatchdog.obd.protocol.ClusterPids
 import com.ccwatchdog.obd.protocol.Pids
 import com.ccwatchdog.obd.protocol.PollPriority
@@ -32,18 +31,12 @@ enum class ScreenTheme(val title: String) {
 }
 
 object ScreenThemes {
-    private val CAN_ENGINE = setOf(CanPids.RPM, CanPids.COOLANT, CanPids.OIL, CanPids.BOOST)
     /** OBD двигателя, не относящиеся к нему по смыслу: скорость, время и пробег, топливо, давление и воздух снаружи, бортсеть. */
     private val OBD_OTHER = setOf(0x0D, 0x1F, 0x21, 0x2F, 0x31, 0x33, 0x42, 0x46)
 
     fun of(key: ReadKey): ScreenTheme = when (key.ecu) {
         TpPids.ENGINE, ClusterPids.ECU -> ScreenTheme.ENGINE
         TpPids.GEARBOX -> ScreenTheme.GEARBOX
-        CanPids.CAN_ECU -> when (key.pid) {
-            in CAN_ENGINE -> ScreenTheme.ENGINE
-            CanPids.SELECTOR -> ScreenTheme.GEARBOX
-            else -> ScreenTheme.OTHER
-        }
         "7E8" -> if (key.pid in OBD_OTHER) ScreenTheme.OTHER else ScreenTheme.ENGINE
         else -> ScreenTheme.OTHER
     }
@@ -55,9 +48,8 @@ object ScreenThemes {
  */
 data class DashPage(val id: String, val title: String, val ecu: String?, val gauges: List<GaugeConf>, val theme: ScreenTheme? = null) {
     fun target(): PollTarget {
-        // Шина CAN пассивна: запросов не требует и на способ опроса остальных приборов не влияет.
-        val polled = gauges.map { it.ecu }.filter { it != CanPids.CAN_ECU }.distinct()
-        val source = ecu ?: polled.singleOrNull() ?: CanPids.CAN_ECU.takeIf { polled.isEmpty() && gauges.isNotEmpty() }
+        val polled = gauges.map { it.ecu }.distinct()
+        val source = ecu ?: polled.singleOrNull()
         return PollTarget(source, gauges.map { ReadKey(it.ecu, it.pid) }.toSet())
     }
 
@@ -73,13 +65,13 @@ data class DashPage(val id: String, val title: String, val ecu: String?, val gau
         val blocks = tp.map { it.ecu }.distinct().size
         if (blocks > 1) {
             val groups = tp.mapNotNull { TpPids.group(it.pid) }.distinct().size
-            val obd = gauges.count { it.ecu !in TpPids.ECUS && it.ecu != CanPids.CAN_ECU && it.ecu != ClusterPids.ECU }
+            val obd = gauges.count { it.ecu !in TpPids.ECUS && it.ecu != ClusterPids.ECU }
             val dids = gauges.count { it.ecu == ClusterPids.ECU }
             return groups * 0.33 + (if (obd > 0) 0.4 + obd * 0.1 else 0.0) + (if (dids > 0) 0.4 + dids * 0.1 else 0.0) + blocks * 2.0
         }
         val ecu = tp.first().ecu
         val groups = tp.mapNotNull { TpPids.group(it.pid) }.distinct()
-        val obdKeys = gauges.filter { it.ecu !in TpPids.ECUS && it.ecu != CanPids.CAN_ECU && it.ecu != ClusterPids.ECU }
+        val obdKeys = gauges.filter { it.ecu !in TpPids.ECUS && it.ecu != ClusterPids.ECU }
             .map { ReadKey(it.ecu, it.pid) }
         val didCount = gauges.count { it.ecu == ClusterPids.ECU }
         val allTiers = groups.map { PollPriority.tierOfGroup(ecu, it) } + obdKeys.map(PollPriority::tierOfKey) + List(didCount) { Tier.SLOW }
@@ -131,7 +123,14 @@ class DashboardStore(private val prefs: SharedPreferences) {
      * прежняя раскладка остаётся в prefs, чтобы её можно было вернуть следующей сборкой.
      */
     private fun loadOrCreate(): List<DashPage> {
-        if (prefs.getBoolean(KEY_THREE_SCREENS, false)) load()?.let { return withMisfires(it) }
+        if (prefs.getBoolean(KEY_THREE_SCREENS, false)) {
+            load()?.let { loaded ->
+                val migrated = withMisfires(loaded)
+                val cleaned = withoutCan(migrated)
+                if (cleaned != migrated) prefs.edit().putString(KEY_PAGES, toJson(cleaned)).apply()
+                return cleaned
+            }
+        }
         val pages = threeScreens()
         prefs.edit()
             .putString(KEY_PAGES_BEFORE, prefs.getString(KEY_PAGES, null))
@@ -155,11 +154,30 @@ class DashboardStore(private val prefs: SharedPreferences) {
 
     companion object {
         private const val KEY_MISFIRES = "misfires_added"
+        const val LEGACY_CAN_ECU = "CAN"
 
         fun addMisfires(pages: List<DashPage>): List<DashPage> = pages.map { p ->
             val g = GaugeConf(TpPids.ENGINE, TpPids.pid(14, 3), GaugeStyle.NUMBER)
             if (p.id == "engine" && p.gauges.none { it.ecu == g.ecu && it.pid == g.pid }) p.copy(gauges = p.gauges + g) else p
         }
+
+        /** Удаляет приборы удалённой шины CAN (Robotell) из сохранённых экранов; пустой «Остальное» заполняет OBD-датчиками. */
+        fun withoutCan(pages: List<DashPage>): List<DashPage> = pages.map { p ->
+            val hadCan = p.gauges.any { it.ecu == LEGACY_CAN_ECU }
+            val filtered = p.gauges.filter { it.ecu != LEGACY_CAN_ECU && it.pid in Pids.all }
+            val nextEcu = p.ecu.takeUnless { it == LEGACY_CAN_ECU }
+            val nextGauges = if (p.id == "other" && hadCan && filtered.isEmpty()) defaultOtherGauges() else filtered
+            p.copy(ecu = nextEcu, gauges = nextGauges)
+        }
+
+        fun defaultOtherGauges(): List<GaugeConf> = listOf(
+            0x0D to GaugeStyle.NUMBER,
+            0x42 to GaugeStyle.NUMBER,
+            0x46 to GaugeStyle.NUMBER,
+            0x33 to GaugeStyle.NUMBER,
+            0x2F to GaugeStyle.BAR,
+            0x1F to GaugeStyle.NUMBER,
+        ).map { (pid, style) -> GaugeConf("7E8", pid, style) }
 
         private const val KEY_PAGES = "pages"
         private const val KEY_THREE_SCREENS = "three_screens"
@@ -182,10 +200,7 @@ class DashboardStore(private val prefs: SharedPreferences) {
                 listOf(tp(e, 14, 3, GaugeStyle.NUMBER))
             val gearbox = listOf(tp(g, 22, 2, GaugeStyle.NUMBER), tp(g, 22, 1, GaugeStyle.NUMBER), tp(g, 11, 1, GaugeStyle.BAR)) +
                 (1..4).map { tp(g, 26, it, GaugeStyle.NUMBER) }
-            val other = listOf(
-                CanPids.VOLTAGE to GaugeStyle.NUMBER, CanPids.OUTSIDE to GaugeStyle.NUMBER, CanPids.FUEL to GaugeStyle.BAR,
-                CanPids.ODOMETER to GaugeStyle.NUMBER, CanPids.DOORS to GaugeStyle.NUMBER, CanPids.STEERING to GaugeStyle.NUMBER,
-            ).map { (pid, style) -> GaugeConf(CanPids.CAN_ECU, pid, style) }
+            val other = defaultOtherGauges()
             return listOf(
                 DashPage("engine", ScreenTheme.ENGINE.title, null, engine, ScreenTheme.ENGINE),
                 DashPage("gearbox", ScreenTheme.GEARBOX.title, null, gearbox, ScreenTheme.GEARBOX),

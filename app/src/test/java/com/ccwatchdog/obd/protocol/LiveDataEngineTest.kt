@@ -218,4 +218,15 @@ class LiveDataEngineTest {
         assertFalse(tr.written.contains("010D1"))
         sc.cancel()
     }
+
+    @Test fun yieldsToMixedTp20SourceWithoutSendingObd() = runTest {
+        val mixed = com.ccwatchdog.data.DashboardStore.threeScreens()[0].target()
+        assertTrue(LiveDataEngine.isExternallyPolled(mixed))
+        val (_, _, sc) = setup(mixed)
+        advanceTimeBy(3_000)
+        // После discovery (0100/0120) движок OBD не должен слать запросы 01xx, пока активен смешанный экран TP2.0.
+        val afterDiscovery = transport!!.written.dropWhile { it != "0120" }.drop(1)
+        assertTrue("unexpected OBD writes: $afterDiscovery", afterDiscovery.isEmpty())
+        sc.cancel()
+    }
 }

@@ -1,7 +1,7 @@
 package com.ccwatchdog.data
 
 import android.content.SharedPreferences
-import com.ccwatchdog.obd.protocol.CanPids
+import com.ccwatchdog.obd.protocol.ClusterPids
 import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.Reading
 import com.ccwatchdog.obd.protocol.TpPids
@@ -57,14 +57,14 @@ object AlertRules {
         fun fresh(pred: (ReadKey) -> Boolean) = readings.filter { (k, r) -> pred(k) && r.isFresh(now) }.mapNotNull { it.value.value }
         fun pid(vararg p: Int) = fresh { it.pid in p }
 
-        val coolant = pid(0x05, CanPids.COOLANT).maxOrNull()
-        val engineOil = pid(0x5C, CanPids.OIL).maxOrNull()
+        val coolant = pid(0x05).maxOrNull()
+        val engineOil = pid(0x5C, ClusterPids.OIL).maxOrNull()
         val gearboxOil = pid(TpPids.pid(11, 1)).maxOrNull()
         val spec = pid(TpPids.pid(115, 3)).maxOrNull()
         val deficit = pid(TpPids.pid(115, TpPids.BOOST_DEFICIT)).maxOrNull()
         val knock = pid(TpPids.pid(20, 1), TpPids.pid(20, 2), TpPids.pid(20, 3), TpPids.pid(20, 4)).maxOfOrNull { abs(it) }
-        val voltage = pid(0x42, CanPids.VOLTAGE).firstOrNull()
-        val rpm = pid(0x0C, CanPids.RPM, TpPids.pid(115, 1)).maxOrNull()
+        val voltage = pid(0x42).firstOrNull()
+        val rpm = pid(0x0C, TpPids.pid(115, 1)).maxOrNull()
 
         val out = mutableMapOf<AlertKind, Double>()
         fun check(k: AlertKind, v: Double?, extra: Boolean = true) {

@@ -11,7 +11,6 @@ class TpPidsTest {
         assertEquals(115, TpPids.group(p))
         assertEquals(4, TpPids.field(p))
         assertEquals(null, TpPids.group(0x0C))
-        assertEquals(null, TpPids.group(CanPids.RPM))
         assertTrue(TpPids.defs.all { it.pid in Pids.all && it.pid in Pids.FORMULAS })
     }
 
@@ -31,5 +30,21 @@ class TpPidsTest {
             com.ccwatchdog.vag.DsgOilCalibration.current = saved
         }
         assertEquals(1980.0, TpPids.value(TpPids.pid(115, 4), GroupField(0x12, 0xFA, 0xC6))!!, 1e-9)
+    }
+
+    /** Группа 142 VCDS (заслонки впуска) на MED17.5 читается в полях 5–8 KWP-группы 15 (+127). */
+    @Test fun intakeFlapsGroup142MappedToKwp15() {
+        val enginePids = TpPids.forEcu(TpPids.ENGINE)
+        listOf(5, 6, 7).forEach { f ->
+            val p = TpPids.pid(15, f)
+            assertTrue("pid 15.$f in engine list", p in enginePids)
+            assertTrue("pid 15.$f in Pids.all", p in Pids.all)
+            assertTrue("pid 15.$f in Pids.FORMULAS", p in Pids.FORMULAS)
+            assertTrue("VCDS 142.${f - 4} in formula", "VCDS 142.${f - 4}" in Pids.FORMULAS.getValue(p))
+            assertEquals(false, Pids.all.getValue(p).verified)
+        }
+        val act = TpPids.pid(15, 5)
+        assertEquals(99.6, TpPids.value(act, GroupField(0x21, 0xFF, 0xFE))!!, 0.1)
+        assertEquals("99.6", Pids.all.getValue(act).format(TpPids.value(act, GroupField(0x21, 0xFF, 0xFE))!!).replace(',', '.'))
     }
 }

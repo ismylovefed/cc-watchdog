@@ -423,9 +423,9 @@ class Tp20GroupReader(
         sessionTried = false
         channelTestPending = false
         val setup = if (quick) {
-            listOf("ATST19", "ATSH200", "ATCRA%03X".format(0x200 + address))
+            listOf("ATST32", "ATSH200", "ATCRA%03X".format(0x200 + address))
         } else {
-            listOf("ATH1", "ATPBC001", "ATSPB", "ATCAF0", "ATCFC0", "ATAT0", "ATST19", "ATSH200", "ATCRA%03X".format(0x200 + address))
+            listOf("ATH1", "ATPBC001", "ATSPB", "ATCAF0", "ATCFC0", "ATAT0", "ATST32", "ATSH200", "ATCRA%03X".format(0x200 + address))
         }
         for (c in setup) {
             val r = cmd(c)
@@ -461,6 +461,8 @@ class Tp20GroupReader(
             // Короче ожидание адаптера: ответы с точным числом кадров возвращаются сразу, а «пустое» ожидание после
             // нашего подтверждения (ответа на него нет) — 64 мс вместо 100 (запись 26.10.2026: ~1 обновление/с на 3 группы).
             cmd("ATST10")
+        } else {
+            cmd("ATST19")
         }
         // Канал свежий: таймеры проверки канала у блока начались заново; хвосты шины при настройке — не в счёт.
         lastA1At = clock()

@@ -24,7 +24,7 @@ object TpPids {
     private fun charText(v: Double) = if (v.toInt() == 0) "нет" else v.toInt().toChar().toString()
 
     private fun def(ecu: String, group: Int, field: Int, name: String, unit: String, decimals: Int, verified: Boolean = true, text: ((Double) -> String)? = null) =
-        ecu to PidDef(pid(group, field), name, unit, 0, decimals, { it[0].toDouble() }, text, canId = null, verified = verified)
+        ecu to PidDef(pid(group, field), name, unit, 0, decimals, { it[0].toDouble() }, text, verified = verified)
 
     private val all = listOf(
         def(GEARBOX, 22, 2, "Передача", "", 0, text = ::charText),
@@ -39,6 +39,11 @@ object TpPids {
         def(ENGINE, 15, 2, "Пропуски: цилиндр 2", "", 0, verified = false),
         def(ENGINE, 15, 3, "Пропуски: цилиндр 3", "", 0, verified = false),
         def(ENGINE, 16, 1, "Пропуски: цилиндр 4", "", 0, verified = false),
+        // Заслонки впускного коллектора (VCDS 142): на MED17.5 (CDAB) группа 142 отдаётся в полях 5–8 KWP-группы 15 (15 + 127 = 142).
+        // В дампе 24.10.2026 ответ на группу 15 пришёл не целиком — не сверено на машине.
+        def(ENGINE, 15, 5, "Заслонки впуска: факт (142.1)", "%", 1, verified = false),
+        def(ENGINE, 15, 6, "Заслонки впуска: задано (142.2)", "%", 1, verified = false),
+        def(ENGINE, 15, 7, "Заслонки впуска: датчик G336 (142.3)", "", 2, verified = false),
         // Группа 114.4 — скважность N75 (Ross-Tech 110–119, docs/research); на машине 24.10.2026 на ХХ: 2,0 % [21 FF 05]. Не сверено.
         def(ENGINE, 114, 4, "Скважность N75", "%", 1, verified = false),
         def(ENGINE, 115, 3, "Наддув заданный", "мбар", 0),
@@ -98,6 +103,7 @@ object TpPids {
         d.pid to when {
             d.pid == pid(115, BOOST_GAUGE) -> "расчёт: группа 115.4 − атмосферное (OBD 01 33), бар"
             d.pid == pid(115, BOOST_DEFICIT) -> "расчёт: группа 115.3 − 115.4, мбар"
+            ecu == ENGINE && group(d.pid) == 15 && field(d.pid) >= 5 -> "TP2.0 блок 01, группа 15.%d (VCDS 142.%d, KWP 21)".format(field(d.pid), field(d.pid) - 4)
             else -> "TP2.0 блок %02X, группа %d.%d (KWP 21)".format(address(ecu), group(d.pid), field(d.pid))
         }
     }
@@ -107,6 +113,7 @@ object TpPids {
         pid(115, 3) to 0.0..2500.0, pid(115, 4) to 0.0..2500.0, pid(115, 1) to 0.0..7000.0,
         pid(3, 2) to 0.0..200.0,
         pid(115, BOOST_GAUGE) to -1.0..1.5, pid(115, BOOST_DEFICIT) to 0.0..800.0,
+        pid(15, 5) to 0.0..100.0, pid(15, 6) to 0.0..100.0,
         pid(26, 1) to 0.0..250.0, pid(26, 2) to 0.0..250.0, pid(26, 3) to 0.0..250.0, pid(26, 4) to 0.0..250.0,
     )
 }

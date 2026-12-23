@@ -22,8 +22,6 @@
 
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
-    <!-- USB-CAN адаптер (Robotell) на шине за магнитолой -->
-    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <application
         android:name=".WatchdogApp"

@@ -1,6 +1,6 @@
 package com.ccwatchdog.data
 
-import com.ccwatchdog.obd.protocol.CanPids
+import com.ccwatchdog.obd.protocol.ClusterPids
 import com.ccwatchdog.obd.protocol.LiveState
 import com.ccwatchdog.obd.protocol.ReadKey
 import com.ccwatchdog.obd.protocol.Reading
@@ -69,7 +69,9 @@ class DemoAndCockpitTest {
 
     @Test fun demoNeverMarkedAsCan() {
         // Метка источника — у каждого демо-значения; по ней Recorder и dropByRaw отличают демо от машины.
-        assertTrue(demoLive(10.0, 1L).readings.values.all { it.raw == DemoDrive.RAW })
-        assertTrue(demoLive(10.0, 1L).readings.keys.any { it == ReadKey(CanPids.CAN_ECU, CanPids.RPM) })
+        val readings = demoLive(10.0, 1L).readings
+        assertTrue(readings.values.all { it.raw == DemoDrive.RAW })
+        assertTrue(readings.keys.any { it == ReadKey("7E8", 0x0C) })
+        assertTrue(readings.keys.any { it == ReadKey(ClusterPids.ECU, ClusterPids.OIL) })
     }
 }
